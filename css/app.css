@@ -1,0 +1,116 @@
+/*
+VOICE: a practice-room tool with stage energy: confident, quick to read mid-groove.
+IDEA: a lit drum riser seen from the throne; notes travel down a lane onto each pad.
+PICTURE: the perspective highway with the kit row at its foot fills most of the screen.
+COLOUR and TYPE: plum-black stage, each kit piece its own colour, coral for primary action; Barlow Condensed labels, Barlow text.
+LAYOUT: header, stage left, practice panel right, transport and timeline across the bottom; stacks on phones.
+*/
+:root {
+  color-scheme: dark;
+  --bg: #0b0a0e; --bg2: #151219; --card: #1b1720; --line: #2c2633; --ink: #f2eef6; --mute: #a59fb0;
+  --accent: #ff5468; --accent-ink: #1a0b0e; --gold: #ffd84d; --sky: #8cd2ff;
+}
+:root[data-theme=light], :root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 Barlow, system-ui, sans-serif; overflow: hidden; }
+button, input, select { font: inherit; color: inherit; }
+
+.app {
+  height: 100vh; height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "top top" "stage panel" "foot panel";
+}
+.top { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.brand { display: flex; align-items: center; gap: 8px; font: 700 24px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; }
+.logo { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 50% 38%, #fff 0 14%, var(--accent) 15% 55%, #7a1f2c 56%); box-shadow: 0 0 14px rgba(255,84,104,.5); }
+.song { flex: 1; overflow: hidden; }
+.song-title { font: 600 19px/1.15 "Barlow Condensed", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song-meta { color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; font-weight: 600; user-select: none; white-space: nowrap; }
+.btn:hover { border-color: #4a4054; }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.icon { width: 44px; padding: 0; font-size: 16px; }
+.btn.small { min-height: 32px; padding: 0 8px; font-size: 13px; border-radius: 8px; }
+.btn.play { width: 60px; height: 60px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border: 0; font-size: 22px; box-shadow: 0 0 22px rgba(255,84,104,.35); }
+.btn.play.on { background: var(--ink); box-shadow: none; }
+
+.stage { grid-area: stage; position: relative; overflow: hidden; background: var(--bg); }
+#hw { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 10px; background: rgba(27,23,32,.95); border: 1px solid var(--line); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; }
+.toast.show { opacity: 1; }
+.toast.err { border-color: var(--accent); }
+.arrange { position: absolute; right: 12px; top: 12px; background: rgba(27,23,32,.85); }
+.arrange.on { background: var(--sky); color: #06131c; border-color: var(--sky); }
+.arrange-tip { position: absolute; left: 12px; right: 140px; top: 12px; font-size: 14px; color: var(--sky); display: none; }
+.arrange-tip.show { display: block; }
+.drop { position: absolute; inset: 12px; border: 2px dashed var(--sky); border-radius: 18px; display: none; align-items: center; justify-content: center; background: rgba(11,10,14,.8); font: 600 22px "Barlow Condensed", sans-serif; text-align: center; padding: 20px; }
+.drop.show { display: flex; }
+
+.panel { grid-area: panel; overflow-y: auto; padding: 12px; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
+.card h2 { margin: 0; font: 700 17px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; color: var(--mute); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row > label { display: flex; align-items: center; gap: 6px; }
+label.grow { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--mute); }
+label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 30px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=number], select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; min-height: 34px; font-size: 16px; }
+input[type=number] { width: 72px; }
+.row .grow { flex: 1; }
+.hint { margin: 0; font-size: 13px; color: var(--mute); }
+
+.speed-row { display: flex; align-items: center; justify-content: space-between; }
+.speed-read { text-align: center; font: 700 44px/1 "Barlow Condensed", sans-serif; }
+.speed-read small { font-size: 22px; color: var(--mute); }
+.speed-read .sub { font: 500 14px Barlow, sans-serif; color: var(--mute); margin-top: 2px; }
+.trainer-opts { display: none; }
+.trainer-opts.show { display: flex; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid rgba(255,216,77,.35); background: rgba(255,216,77,.08); color: var(--gold); cursor: pointer; font-weight: 600; font-size: 13px; }
+.chip.on { background: var(--gold); color: #1a1405; }
+
+.song-box { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.song-name { font-weight: 600; overflow-wrap: anywhere; }
+.song-box.empty > :not(.song-name) { display: none; }
+.offset { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.offset span { font-size: 13px; color: var(--mute); width: 100%; }
+.offset input { width: 76px; text-align: right; }
+
+.keys dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+.keys dt { font-weight: 600; color: var(--ink); }
+.keys dd { margin: 0; color: var(--mute); }
+
+.transport { grid-area: foot; border-top: 1px solid var(--line); background: var(--bg2); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.readout { display: flex; gap: 22px; margin-left: 12px; flex-wrap: wrap; }
+.readout div { display: flex; flex-direction: column; }
+.readout .lbl { font-size: 12px; color: var(--mute); }
+.readout b { font: 600 20px/1.1 "Barlow Condensed", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline { width: 100%; height: 66px; display: block; border-radius: 10px; background: var(--bg); cursor: pointer; touch-action: none; }
+
+.pieces { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+.pieces label { font-size: 14px; min-height: 30px; }
+.pieces .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.map summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.map[open] { display: flex; flex-direction: column; gap: 8px; }
+.map-table { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; font-size: 14px; }
+.map-table small { display: block; color: var(--mute); font-size: 12px; }
+.map-table select { font-size: 14px; max-width: 150px; }
+
+@media (max-width: 900px) {
+  body { overflow: auto; }
+  .app { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 62vh auto auto; grid-template-areas: "top" "stage" "foot" "panel"; }
+  .panel { border-left: 0; overflow: visible; }
+  .top { flex-wrap: wrap; }
+  .song { order: 3; flex-basis: 100%; }
+  .readout { margin-left: 0; gap: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }

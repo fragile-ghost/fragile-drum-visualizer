@@ -1,0 +1,420 @@
+// Wires the UI, the playback engine, the highway and the timeline together.
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const { Engine } = window.PocketAudio;
+  const { Highway } = window.PocketHighway;
+  const { Timeline } = window.PocketTimeline;
+  const Chart = window.PocketChart;
+
+  // ---------- persistence ----------
+  const KEY = 'pocket.settings.v1', OFFKEY = 'pocket.offsets.v1';
+  const load = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage off */ } };
+  const S = load(KEY, {
+    speed: 100, trainer: false, trainStep: 5, trainMax: 100,
+    metro: true, metroVol: 0.6, metroSub: 1, countIn: 1, countEach: false,
+    drums: true, drumVol: 0.7, songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
+  });
+  const offsets = load(OFFKEY, {});
+  const KITKEY = 'pocket.kit.v1';
+  const Kit = window.PocketKit;
+  const K = load(KITKEY, Kit.defaultKit());
+  const saveKit = () => save(KITKEY, K);
+  const persist = () => save(KEY, S);
+
+  // ---------- core objects ----------
+  const engine = new Engine();
+  const hw = new Highway($('hw'));
+  const tl = new Timeline($('tl'), {
+    onSeek: (t) => { engine.seek(t); },
+    onLoop: (a, b) => { setLoop(a, b, true); },
+  });
+
+  const st = { chart: null, loop: false, loopA: 0, loopB: 3, file: null, songName: null };
+
+  // ---------- toast ----------
+  let toastT = 0;
+  function toast(msg, err) {
+    const el = $('toast'); el.textContent = msg; el.className = 'toast show' + (err ? ' err' : '');
+    clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, err ? 6000 : 3000);
+  }
+
+  // ---------- chart loading ----------
+  function setChart(chart, sources, selected) {
+    const wasPlaying = engine.playing;
+    engine.pause();
+    st.chart = chart; engine.chart = chart;
+    engine.pausedAt = 0;
+    $('title').textContent = chart.title;
+    applyKitNow();
+    // Drum part selector
+    const sel = $('source');
+    sel.innerHTML = '';
+    (sources || []).forEach(s => { const o = document.createElement('option'); o.value = s.value; o.textContent = s.label; sel.appendChild(o); });
+    if (sources && sources.length) sel.value = String(selected);
+    $('sourceWrap').hidden = !sources || sources.length < 2;
+    // Sections
+    const box = $('sections'); box.innerHTML = '';
+    chart.sections.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.type = 'button'; b.textContent = s.name; b.dataset.i = i;
+      b.addEventListener('click', () => setLoop(s.bar, s.endBar, true, true));
+      box.appendChild(b);
+    });
+    $('loopA').max = $('loopB').max = chart.bars.length;
+    setLoop(0, Math.min(3, chart.bars.length - 1), false);
+    // Per-chart sync offset
+    setOffset(offsets[chart.title] || 0, false);
+    updateBpm();
+    if (wasPlaying) togglePlay();
+  }
+
+  async function openChartFile(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    st.file = { name: file.name, bytes };
+    parseChart(null);
+  }
+
+  async function parseChart(selected) {
+    const { name, bytes } = st.file;
+    const base = name.replace(/\.[^.]+$/, '');
+    const isMidi = /\.(mid|midi)$/i.test(name) || (bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64);
+    try {
+      let r;
+      if (isMidi) r = Chart.fromMidiBytes(bytes, base, selected);
+      else { await alphaTabReady(); r = Chart.fromScoreBytes(bytes, base, selected); }
+      if (!r.chart.notes.length) throw new Error('No drum notes found in that part.');
+      setChart(r.chart, r.sources, r.selected);
+      toast(`Loaded ${r.chart.title}`);
+    } catch (e) {
+      console.error(e);
+      toast(`Couldn't open ${name}: ${e.message || e}`, true);
+    }
+  }
+
+  function alphaTabReady() {
+    if (window.alphaTab) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (window.alphaTab) { clearInterval(iv); res(); }
+        else if (Date.now() - t0 > 15000) { clearInterval(iv); rej(new Error('The Guitar Pro reader did not load.')); }
+      }, 100);
+    });
+  }
+
+  function openSongFile(file) {
+    const url = URL.createObjectURL(file);
+    engine.setSong(url);
+    st.songName = file.name;
+    $('songName').textContent = file.name;
+    $('songBox').classList.remove('empty');
+    engine.song.addEventListener('error', () => toast(`Your browser can't play ${file.name}. Try MP3 or WAV.`, true));
+    toast('Song loaded. Adjust the sync offset until the notes line up.');
+  }
+
+  function routeFile(file) {
+    if (!file) return;
+    const chartExt = /\.(mid|midi|gp|gp3|gp4|gp5|gpx|gp7|musicxml|xml|mxl|cap)$/i.test(file.name);
+    if (!chartExt && (/^audio\//.test(file.type) || /\.(mp3|wav|ogg|m4a|flac|aac|opus)$/i.test(file.name))) openSongFile(file);
+    else openChartFile(file);
+  }
+
+  // ---------- kit ----------
+  function applyKitNow() {
+    const c = st.chart;
+    hw.setLanes(K.pieces);
+    if (!c) return;
+    Chart.applyKit(c, K);
+    tl.setChart(c);
+    const parts = [c.format, `${c.bars.length} bars`, `${c.notes.length} notes`, `${Math.round(c.startBpm)} BPM`, fmtTime(c.duration)];
+    $('meta').textContent = parts.join(' · ');
+    const sum = [];
+    if (c.moved) sum.push(`${c.moved} notes moved onto pieces you have`);
+    if (c.optional) sum.push(`${c.optional} fast kicks shown as optional (dashed)`);
+    if (c.unmapped) sum.push(`${c.unmapped} notes turned off or not in the drum map`);
+    $('kitSummary').textContent = sum.length ? sum.join('. ') + '.' : 'Every note in this chart fits your kit as written.';
+    renderMap();
+  }
+
+  function renderMap() {
+    const c = st.chart, box = $('mapTable');
+    box.innerHTML = '';
+    if (!c) return;
+    const counts = new Map();
+    for (const n of c.raw) counts.set(n.key, (counts.get(n.key) || 0) + 1);
+    const keys = Array.from(counts.keys()).sort((a, b) => a - b);
+    const laneName = (id) => id === 'kick' ? 'Kick' : (Kit.LANES.find(l => l.id === id) || {}).name || id;
+    const targets = ['kick'].concat(Kit.LANES.filter(l => l.id === 'snare' || K.pieces.includes(l.id)).map(l => l.id));
+    for (const key of keys) {
+      const label = document.createElement('div');
+      label.textContent = Kit.GM_NAMES[key] || `Note ${key}`;
+      const small = document.createElement('small');
+      small.textContent = `MIDI ${key} · ${counts.get(key)} hits`;
+      label.appendChild(small);
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', `Kit piece for ${label.firstChild.textContent}`);
+      const auto = Kit.resolve(key, Object.assign({}, K, { map: {} }));
+      const opts = [['', `Auto: ${auto ? laneName(auto.lane) : 'Off'}`]].concat(targets.map(id => [id, laneName(id)]), [['off', 'Off']]);
+      for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); }
+      sel.value = K.map[key] != null && (K.map[key] === 'off' || targets.includes(K.map[key])) ? K.map[key] : '';
+      sel.addEventListener('change', () => {
+        if (sel.value) K.map[key] = sel.value; else delete K.map[key];
+        saveKit(); applyKitNow();
+      });
+      box.appendChild(label); box.appendChild(sel);
+    }
+  }
+
+  function bindKit() {
+    const pre = $('kitPreset');
+    for (const [id, p] of Object.entries(Kit.PRESETS)) { const o = document.createElement('option'); o.value = id; o.textContent = p.name; pre.appendChild(o); }
+    const co = document.createElement('option'); co.value = 'custom'; co.textContent = 'Custom'; pre.appendChild(co);
+    const box = $('pieces');
+    const boxes = {};
+    for (const l of Kit.LANES) {
+      const lab = document.createElement('label'); lab.className = 'check';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = l.id;
+      if (l.id === 'snare') { cb.disabled = true; }
+      const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = l.color;
+      lab.append(cb, dot, document.createTextNode(l.name));
+      box.appendChild(lab); boxes[l.id] = cb;
+      cb.addEventListener('change', () => {
+        K.pieces = Kit.LANES.map(x => x.id).filter(id => id === 'snare' || boxes[id].checked);
+        const match = Object.entries(Kit.PRESETS).find(([, p]) => sameSet(p.pieces, K.pieces));
+        K.preset = match ? match[0] : 'custom';
+        syncKitUI(); saveKit(); applyKitNow();
+      });
+    }
+    function syncKitUI() {
+      for (const l of Kit.LANES) boxes[l.id].checked = l.id === 'snare' || K.pieces.includes(l.id);
+      pre.value = K.preset in Kit.PRESETS ? K.preset : 'custom';
+      $('doublePedal').checked = K.doublePedal;
+      $('kickGap').value = K.kickGapMs;
+      $('gapRow').style.display = K.doublePedal ? 'none' : '';
+    }
+    pre.addEventListener('change', () => {
+      const p = Kit.PRESETS[pre.value];
+      if (p) { K.preset = pre.value; K.pieces = p.pieces.slice(); }
+      syncKitUI(); saveKit(); applyKitNow();
+    });
+    $('doublePedal').addEventListener('change', (e) => { K.doublePedal = e.target.checked; syncKitUI(); saveKit(); applyKitNow(); });
+    $('kickGap').addEventListener('change', (e) => { K.kickGapMs = clamp(+e.target.value || 110, 0, 1000); syncKitUI(); saveKit(); applyKitNow(); });
+    $('mapReset').addEventListener('click', () => { K.map = {}; saveKit(); applyKitNow(); });
+    syncKitUI();
+  }
+  const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+
+  // ---------- loop ----------
+  function setLoop(a, b, enable, fromSection) {
+    const c = st.chart; if (!c) return;
+    a = clamp(a | 0, 0, c.bars.length - 1); b = clamp(b | 0, a, c.bars.length - 1);
+    st.loopA = a; st.loopB = b;
+    if (enable != null && enable !== false) st.loop = true;
+    else if (enable === false) st.loop = false;
+    $('loop').checked = st.loop;
+    $('loopA').value = a + 1; $('loopB').value = b + 1;
+    engine.opts.loop = st.loop;
+    engine.opts.loopStart = c.bars[a].t;
+    engine.opts.loopEnd = c.bars[b].end;
+    document.querySelectorAll('.chip').forEach(ch => {
+      const s = c.sections[+ch.dataset.i];
+      ch.classList.toggle('on', st.loop && s.bar === a && s.endBar === b);
+    });
+    if (st.loop && (enable === true)) {
+      const t = engine.now();
+      if (t < engine.opts.loopStart || t >= engine.opts.loopEnd || fromSection) engine.seek(engine.opts.loopStart);
+    }
+  }
+
+  // ---------- transport ----------
+  function togglePlay() {
+    if (!st.chart) return;
+    if (engine.playing) engine.pause();
+    else {
+      let from = engine.pausedAt;
+      if (from >= st.chart.duration - 0.05) from = 0;
+      if (st.loop && (from < engine.opts.loopStart || from >= engine.opts.loopEnd)) from = engine.opts.loopStart;
+      engine.play(from);
+    }
+    syncPlayBtn();
+  }
+  function syncPlayBtn() {
+    const b = $('play');
+    b.textContent = engine.playing ? '❚❚' : '▶';
+    b.classList.toggle('on', engine.playing);
+    b.setAttribute('aria-label', engine.playing ? 'Pause' : 'Play');
+  }
+  function stepBar(d) {
+    const c = st.chart; if (!c) return;
+    const cur = c.barAt(Math.max(0, engine.now() + 0.01));
+    const target = c.bars[clamp(cur.i + d, 0, c.bars.length - 1)];
+    engine.seek(target.t);
+  }
+  function toStart() { engine.seek(st.loop ? engine.opts.loopStart : 0); }
+
+  // ---------- speed ----------
+  function setSpeed(pct, quiet) {
+    pct = clamp(Math.round(pct), 25, 150);
+    S.speed = pct; persist();
+    $('speed').value = pct; $('speedPct').textContent = pct;
+    engine.setRate(pct / 100);
+    updateBpm();
+    if (!quiet) toast(`Speed ${pct}%`);
+  }
+  function updateBpm() {
+    const c = st.chart; if (!c) return;
+    const bpm = c.bpmAt(Math.max(0, engine.now()));
+    $('bpmRead').textContent = `${Math.round(bpm * S.speed / 100)} BPM (song ${Math.round(bpm)})`;
+  }
+  engine.onLoop = () => {
+    if (!S.trainer) return null;
+    const next = Math.min(S.trainMax, S.speed + S.trainStep);
+    if (next === S.speed) return null;
+    S.speed = next; persist();
+    setTimeout(() => { $('speed').value = next; $('speedPct').textContent = next; updateBpm(); toast(`Next pass at ${next}%`); }, 150);
+    return next / 100;
+  };
+
+  // ---------- song offset ----------
+  function setOffset(ms, store = true) {
+    ms = Math.round(clamp(+ms || 0, -10000, 10000));
+    $('songOffset').value = ms;
+    engine.opts.songOffset = ms / 1000;
+    engine._seekHold = 0;
+    if (store && st.chart) { offsets[st.chart.title] = ms; save(OFFKEY, offsets); }
+  }
+
+  // ---------- bind UI ----------
+  function bind() {
+    $('chartFile').addEventListener('change', (e) => { routeFile(e.target.files[0]); e.target.value = ''; });
+    $('songFile').addEventListener('change', (e) => { routeFile(e.target.files[0]); e.target.value = ''; });
+    $('play').addEventListener('click', togglePlay);
+    $('prevBar').addEventListener('click', () => stepBar(-1));
+    $('nextBar').addEventListener('click', () => stepBar(1));
+    $('toStart').addEventListener('click', toStart);
+
+    $('speed').addEventListener('input', (e) => setSpeed(+e.target.value, true));
+    $('slower').addEventListener('click', () => setSpeed(S.speed - 5));
+    $('faster').addEventListener('click', () => setSpeed(S.speed + 5));
+    const trainerUI = () => $('trainerOpts').classList.toggle('show', S.trainer);
+    $('trainer').checked = S.trainer; trainerUI();
+    $('trainer').addEventListener('change', (e) => { S.trainer = e.target.checked; persist(); trainerUI(); if (S.trainer && !st.loop) toast('Turn on Loop bars to use the speed trainer.'); });
+    $('trainStep').value = S.trainStep; $('trainMax').value = S.trainMax;
+    $('trainStep').addEventListener('change', (e) => { S.trainStep = clamp(+e.target.value || 5, 1, 25); persist(); });
+    $('trainMax').addEventListener('change', (e) => { S.trainMax = clamp(+e.target.value || 100, 30, 150); persist(); });
+
+    $('loop').addEventListener('change', (e) => setLoop(st.loopA, st.loopB, e.target.checked));
+    $('loopA').addEventListener('change', (e) => setLoop(+e.target.value - 1, Math.max(+e.target.value - 1, st.loopB), st.loop || null));
+    $('loopB').addEventListener('change', (e) => setLoop(st.loopA, +e.target.value - 1, st.loop || null));
+
+    const bindCheck = (id, key, apply) => { const el = $(id); el.checked = S[key]; el.addEventListener('change', () => { S[key] = el.checked; persist(); apply(); }); apply(); };
+    const bindVal = (id, key, apply, evt = 'input') => { const el = $(id); el.value = S[key]; el.addEventListener(evt, () => { S[key] = +el.value; persist(); apply(); }); apply(); };
+    bindCheck('metro', 'metro', () => { engine.opts.metronome = S.metro; engine.applyVolumes(); });
+    bindVal('metroVol', 'metroVol', () => { engine.opts.metroVol = S.metroVol; engine.applyVolumes(); });
+    bindVal('metroSub', 'metroSub', () => { engine.opts.metroSub = S.metroSub; }, 'change');
+    bindVal('countIn', 'countIn', () => { engine.opts.countInBars = S.countIn; }, 'change');
+    bindCheck('countEach', 'countEach', () => { engine.opts.countInEachLoop = S.countEach; });
+    bindCheck('drums', 'drums', () => { engine.opts.drums = S.drums; engine.applyVolumes(); });
+    bindVal('drumVol', 'drumVol', () => { engine.opts.drumVol = S.drumVol; engine.applyVolumes(); });
+    bindVal('songVol', 'songVol', () => { engine.opts.songVol = S.songVol; engine.applyVolumes(); });
+    bindVal('noteSpeed', 'noteSpeed', () => { hw.lookahead = 4.8 - S.noteSpeed; });
+    bindCheck('beats', 'beats', () => { hw.showBeats = S.beats; });
+    bindCheck('mirror', 'mirror', () => { hw.mirror = S.mirror; hw.setLanes(K.pieces); });
+    bindKit();
+    // Kit map view and pad arranging
+    hw.layout = K.layout || {};
+    const setArr = (on) => {
+      hw.arranging = on && hw.mode === 'map';
+      $('arrange').classList.toggle('on', hw.arranging);
+      $('arrange').textContent = hw.arranging ? 'Done arranging' : 'Arrange pads';
+      $('arrange2').textContent = $('arrange').textContent;
+      $('arrangeTip').classList.toggle('show', hw.arranging);
+    };
+    const setMode = (m) => {
+      hw.mode = m; S.viewMode = m; persist();
+      $('viewMode').value = m;
+      $('arrange').hidden = m !== 'map';
+      $('arrangeRow').style.display = m === 'map' ? '' : 'none';
+      setArr(false);
+    };
+    setMode(S.viewMode || 'map');
+    $('viewMode').addEventListener('change', (e) => setMode(e.target.value));
+    $('arrange').addEventListener('click', () => setArr(!hw.arranging));
+    $('arrange2').addEventListener('click', () => { setArr(!hw.arranging); if (hw.arranging) $('hw').scrollIntoView({ block: 'nearest' }); });
+    $('layoutReset').addEventListener('click', () => { K.layout = {}; hw.layout = {}; saveKit(); toast('Pads back to the standard layout'); });
+    hw.enableArrange((id, uv) => { K.layout = Object.assign({}, K.layout, { [id]: uv }); saveKit(); });
+
+    $('songOffset').addEventListener('change', (e) => setOffset(e.target.value));
+    document.querySelectorAll('[data-off]').forEach(b => b.addEventListener('click', () => setOffset((+$('songOffset').value || 0) + +b.dataset.off)));
+    $('songRemove').addEventListener('click', () => { engine.setSong(null); $('songName').textContent = 'No song audio loaded'; $('songBox').classList.add('empty'); });
+    $('songBox').classList.add('empty');
+    $('source').addEventListener('change', (e) => { if (st.file) parseChart(+e.target.value); });
+
+    // Drag and drop
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('drop').classList.add('show'); });
+    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').classList.remove('show'); } });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault(); dragDepth = 0; $('drop').classList.remove('show');
+      Array.from(e.dataTransfer.files || []).forEach(routeFile);
+    });
+
+    // Keys
+    window.addEventListener('keydown', (e) => {
+      if (e.target.closest('input[type=number], select') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key;
+      if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); togglePlay(); }
+      else if (k === 'ArrowLeft') { e.preventDefault(); stepBar(-1); }
+      else if (k === 'ArrowRight') { e.preventDefault(); stepBar(1); }
+      else if (k === 'Home') { e.preventDefault(); toStart(); }
+      else if (k === 'l' || k === 'L') setLoop(st.loopA, st.loopB, !st.loop);
+      else if (k === '[') setSpeed(S.speed - 5);
+      else if (k === ']') setSpeed(S.speed + 5);
+      else if (k === 'm' || k === 'M') { $('metro').click(); toast(S.metro ? 'Metronome on' : 'Metronome off'); }
+    });
+
+    window.addEventListener('resize', () => hw.resize());
+    if (window.ResizeObserver) new ResizeObserver(() => hw.resize()).observe($('hw'));
+  }
+
+  // ---------- frame loop ----------
+  let lastRead = '';
+  function frame() {
+    const c = st.chart;
+    let t = engine.now();
+    if (c && engine.playing && !engine.opts.loop && t > c.duration + 0.3) {
+      engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
+    }
+    engine.syncSong();
+    hw.draw(c, t, { loop: st.loop, loopStart: engine.opts.loopStart, loopEnd: engine.opts.loopEnd, countIn: engine.countIn() });
+    tl.draw(t, st);
+    if (c) {
+      const tt = Math.max(0, t);
+      const bar = c.barAt(tt);
+      const beat = Math.min(bar.num, Math.floor((tt - bar.t) / ((bar.end - bar.t) / bar.num)) + 1);
+      let sec = '–';
+      for (const s of c.sections) if (s.t <= tt + 1e-6) sec = s.name;
+      const read = `${bar.i + 1}.${beat}|${sec}|${fmtTime(tt)}`;
+      if (read !== lastRead) {
+        lastRead = read;
+        const [b, s, tm] = read.split('|');
+        $('barRead').textContent = b; $('secRead').textContent = s; $('timeRead').textContent = tm;
+        updateBpm();
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function fmtTime(s) { s = Math.max(0, s); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  bind();
+  setChart(Chart.makeDemo(), [], null);
+  setSpeed(S.speed, true);
+  requestAnimationFrame(frame);
+
+  window.Pocket = { engine, hw, st, setChart, routeFile };
+})();

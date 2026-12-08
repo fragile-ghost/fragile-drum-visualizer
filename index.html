@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket drum trainer</title>
+<meta name="claude:search" content="Pocket is a drum practice app: open a MIDI or Guitar Pro drum chart and watch notes scroll down a perspective highway onto a drum kit row of hi-hat, snare, toms, cymbals and kick. It has slow-down, bar and section looping with a speed trainer, a metronome, count-in, and play-along with your own song audio file and an adjustable sync offset. It plays like a rhythm game note highway, tuned for practice.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Pocket</div>
+    <div class="song">
+      <div class="song-title" id="title">Demo groove (built in)</div>
+      <div class="song-meta" id="meta">Open a MIDI or Guitar Pro file to practice your own chart</div>
+    </div>
+    <div class="actions">
+      <label class="btn primary" for="chartFile">Open chart</label>
+      <input type="file" id="chartFile" accept=".mid,.midi,.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.musicxml,.xml,.mxl,.cap" hidden>
+      <label class="btn" for="songFile">Add song audio</label>
+      <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas id="hw" aria-label="Note highway"></canvas>
+    <button class="btn small arrange" id="arrange" type="button">Arrange pads</button>
+    <div class="arrange-tip" id="arrangeTip">Drag each pad to where that piece sits on your kit. Pads snap to the grid.</div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="drop" id="drop"><div>Drop a chart (MIDI, Guitar Pro) or a song audio file</div></div>
+  </main>
+
+  <aside class="panel" id="panel">
+    <section class="card">
+      <h2>Speed</h2>
+      <div class="speed-row">
+        <button class="btn icon" id="slower" aria-label="Slower">−</button>
+        <div class="speed-read"><span id="speedPct">100</span><small>%</small><div class="sub" id="bpmRead">96 BPM</div></div>
+        <button class="btn icon" id="faster" aria-label="Faster">+</button>
+      </div>
+      <input type="range" id="speed" min="25" max="150" step="5" value="100" aria-label="Playback speed">
+      <label class="check"><input type="checkbox" id="trainer"> Speed up a little each loop</label>
+      <div class="row trainer-opts" id="trainerOpts">
+        <label>Add <input type="number" id="trainStep" min="1" max="25" value="5">%</label>
+        <label>up to <input type="number" id="trainMax" min="30" max="150" value="100">%</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Loop</h2>
+      <label class="check"><input type="checkbox" id="loop"> Loop bars</label>
+      <div class="row">
+        <label>From <input type="number" id="loopA" min="1" value="1"></label>
+        <label>to <input type="number" id="loopB" min="1" value="4"></label>
+      </div>
+      <div class="chips" id="sections"></div>
+      <p class="hint">Drag across the timeline below to pick bars, or tap a section.</p>
+    </section>
+
+    <section class="card">
+      <h2>Click and count-in</h2>
+      <label class="check"><input type="checkbox" id="metro" checked> Metronome</label>
+      <div class="row">
+        <label class="grow">Volume <input type="range" id="metroVol" min="0" max="1" step="0.05" value="0.6"></label>
+        <select id="metroSub" aria-label="Click subdivision">
+          <option value="1">Beats</option><option value="2">8ths</option><option value="4">16ths</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Count-in
+          <select id="countIn"><option value="0">Off</option><option value="1" selected>1 bar</option><option value="2">2 bars</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="countEach"> Every loop</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Sound</h2>
+      <label class="check"><input type="checkbox" id="drums" checked> Play the chart's drums</label>
+      <label class="grow">Drum volume <input type="range" id="drumVol" min="0" max="1" step="0.05" value="0.7"></label>
+      <div class="song-box" id="songBox">
+        <div class="song-name" id="songName">No song audio loaded</div>
+        <label class="grow">Song volume <input type="range" id="songVol" min="0" max="1.5" step="0.05" value="0.9"></label>
+        <div class="offset">
+          <span>Sync offset</span>
+          <button class="btn small" data-off="-50">−50</button>
+          <button class="btn small" data-off="-10">−10</button>
+          <input type="number" id="songOffset" value="0" step="10" aria-label="Sync offset in milliseconds">
+          <button class="btn small" data-off="10">+10</button>
+          <button class="btn small" data-off="50">+50</button>
+        </div>
+        <p class="hint">Milliseconds. Raise it if the song is late against the notes, lower it if the song is early. It is saved per chart.</p>
+        <button class="btn small" id="songRemove">Remove song</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>My kit</h2>
+      <label class="grow">Kit <select id="kitPreset"></select></label>
+      <div class="pieces" id="pieces"></div>
+      <label class="check"><input type="checkbox" id="doublePedal"> Double kick pedal</label>
+      <div class="row" id="gapRow">
+        <label>On one pedal, kicks closer than <input type="number" id="kickGap" min="40" max="400" step="10" value="110"> ms show as optional</label>
+      </div>
+      <p class="hint" id="kitSummary"></p>
+      <details class="map" id="mapBox">
+        <summary>Note mapping for this chart</summary>
+        <p class="hint">Sounds your kit doesn't have move to the closest piece you do. Pick a piece to override that, or Off to hide a sound.</p>
+        <div id="mapTable" class="map-table"></div>
+        <button class="btn small" id="mapReset" type="button">Reset all to automatic</button>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>View</h2>
+      <label class="grow">Display
+        <select id="viewMode"><option value="map">Kit map: notes fly to each piece</option><option value="lanes">Straight lanes</option></select>
+      </label>
+      <div class="row" id="arrangeRow">
+        <button class="btn small" id="arrange2" type="button">Arrange pads</button>
+        <button class="btn small" id="layoutReset" type="button">Reset pad positions</button>
+      </div>
+      <label class="grow">Note speed <input type="range" id="noteSpeed" min="0.8" max="4" step="0.1" value="2.2"></label>
+      <label class="check"><input type="checkbox" id="beats" checked> Beat and bar lines</label>
+      <label class="check"><input type="checkbox" id="mirror"> Left-handed kit</label>
+      <label id="sourceWrap" class="grow" hidden>Drum part <select id="source"></select></label>
+    </section>
+
+    <section class="card keys">
+      <h2>Keys</h2>
+      <dl>
+        <dt>Space</dt><dd>Play or pause</dd>
+        <dt>← →</dt><dd>Previous or next bar</dd>
+        <dt>Home</dt><dd>Back to loop start</dd>
+        <dt>L</dt><dd>Loop on or off</dd>
+        <dt>[ ]</dt><dd>Slower or faster</dd>
+        <dt>M</dt><dd>Metronome</dd>
+      </dl>
+    </section>
+  </aside>
+
+  <footer class="transport">
+    <div class="controls">
+      <button class="btn icon" id="toStart" aria-label="Back to start">⏮</button>
+      <button class="btn icon" id="prevBar" aria-label="Previous bar">◀</button>
+      <button class="btn play" id="play" aria-label="Play">▶</button>
+      <button class="btn icon" id="nextBar" aria-label="Next bar">▶▶</button>
+      <div class="readout">
+        <div><span class="lbl">Bar</span><b id="barRead">1.1</b></div>
+        <div><span class="lbl">Section</span><b id="secRead">Intro</b></div>
+        <div><span class="lbl">Time</span><b id="timeRead">0:00</b></div>
+      </div>
+    </div>
+    <canvas id="tl" class="timeline" aria-label="Song timeline: click to jump, drag to loop"></canvas>
+  </footer>
+</div>
+
+<script src="js/kit.js"></script>
+<script src="js/midi.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/highway.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/app.js"></script>
+<script src="vendor/alphaTab.min.js" defer></script>
+</body>
+</html>

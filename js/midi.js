@@ -1,0 +1,69 @@
+// Minimal Standard MIDI File (SMF type 0/1) reader.
+// Returns raw events we care about: notes, tempo, time signatures, markers.
+(function () {
+  'use strict';
+
+  function readMidi(bytes) {
+    const d = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let p = 0;
+    const str = (n) => { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(d[p + i]); p += n; return s; };
+    const u32 = () => { const v = (d[p] << 24 | d[p + 1] << 16 | d[p + 2] << 8 | d[p + 3]) >>> 0; p += 4; return v; };
+    const u16 = () => { const v = d[p] << 8 | d[p + 1]; p += 2; return v; };
+    const vlq = () => { let v = 0, b; do { b = d[p++]; v = (v << 7) | (b & 0x7f); } while (b & 0x80); return v; };
+
+    if (str(4) !== 'MThd') throw new Error('Not a MIDI file');
+    const hlen = u32();
+    const format = u16(), ntrks = u16(), division = u16();
+    p += hlen - 6;
+    if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+
+    const out = { format, division, notes: [], tempos: [], timeSigs: [], markers: [], trackNames: [] };
+
+    for (let t = 0; t < ntrks && p < d.length; t++) {
+      // Skip unknown chunks
+      let id = str(4), len = u32();
+      while (id !== 'MTrk' && p < d.length) { p += len; id = str(4); len = u32(); }
+      const end = p + len;
+      let tick = 0, status = 0;
+      while (p < end) {
+        tick += vlq();
+        let b = d[p];
+        if (b & 0x80) { status = b; p++; } // else running status
+        const type = status & 0xf0, ch = status & 0x0f;
+        if (status === 0xff) {
+          const mt = d[p++]; const ml = vlq(); const mstart = p; p += ml;
+          if (mt === 0x51 && ml === 3) out.tempos.push({ tick, uspq: d[mstart] << 16 | d[mstart + 1] << 8 | d[mstart + 2] });
+          else if (mt === 0x58 && ml >= 2) out.timeSigs.push({ tick, num: d[mstart], den: Math.pow(2, d[mstart + 1]) });
+          else if (mt === 0x06) out.markers.push({ tick, text: decodeText(d.subarray(mstart, mstart + ml)) });
+          else if (mt === 0x03) out.trackNames.push({ track: t, text: decodeText(d.subarray(mstart, mstart + ml)) });
+          status = 0;
+        } else if (status === 0xf0 || status === 0xf7) {
+          const sl = vlq(); p += sl; status = 0;
+        } else if (type === 0x90) {
+          const key = d[p++], vel = d[p++];
+          if (vel > 0) out.notes.push({ tick, ch, key, vel, track: t });
+        } else if (type === 0x80 || type === 0xa0 || type === 0xb0 || type === 0xe0) {
+          p += 2;
+        } else if (type === 0xc0 || type === 0xd0) {
+          p += 1;
+        } else {
+          // Corrupt data: bail out of this track
+          p = end;
+        }
+      }
+      p = end;
+    }
+    out.notes.sort((a, b) => a.tick - b.tick || a.key - b.key);
+    out.tempos.sort((a, b) => a.tick - b.tick);
+    out.timeSigs.sort((a, b) => a.tick - b.tick);
+    out.markers.sort((a, b) => a.tick - b.tick);
+    return out;
+  }
+
+  function decodeText(bytes) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim(); }
+    catch (e) { return new TextDecoder('latin1').decode(bytes).trim(); }
+  }
+
+  window.PocketMidi = { readMidi };
+})();
