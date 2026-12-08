@@ -133,6 +133,30 @@
       this._schedule();
     }
 
+    // Start with no count-in so that chart time `chart` falls on context time `atCtx` (which may be
+    // slightly in the past, e.g. a tap that has already happened). Used when an external player sets the clock.
+    startAt(atCtx, chart) {
+      this.ensure();
+      this._stopLive();
+      this.anchors = [{ ctx: atCtx, chart, rate: this.rate }];
+      this.cursor = Math.max(chart, this.chartTimeAtCtx(this.ctx.currentTime));
+      this.loopPass = 0;
+      this.playing = true;
+      clearInterval(this._timer);
+      this._timer = setInterval(() => this._schedule(), TICK_MS);
+      this._schedule();
+    }
+
+    // Move the running chart back by d seconds (forward if d < 0) without stopping it.
+    shift(d) {
+      if (!this.playing) { this.pausedAt = Math.max(0, this.pausedAt - d); return; }
+      const ct = this.ctx.currentTime;
+      const ch = this.chartTimeAtCtx(ct) - d;
+      this._stopLive();
+      this.anchors = [{ ctx: ct, chart: ch, rate: this.currentRate() }];
+      this.cursor = ch;
+    }
+
     pause() {
       if (!this.playing) return;
       this.pausedAt = Math.max(0, this.now());
@@ -298,9 +322,11 @@
     }
 
     // ---------- song sync (call every animation frame) ----------
-    syncSong() {
+    syncSong(active = true) {
       const a = this.song;
-      if (!a || !a.duration || isNaN(a.duration)) return;
+      if (!a) return;
+      if (!active) { if (!a.paused) a.pause(); return; }
+      if (!a.duration || isNaN(a.duration)) return;
       if (!this.playing) { if (!a.paused) a.pause(); return; }
       const want = this.chartTimeAtCtx(this.ctx.currentTime) + this.opts.songOffset;
       const rate = this.currentRate();

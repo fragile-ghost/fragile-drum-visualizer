@@ -15,8 +15,13 @@
     speed: 100, trainer: false, trainStep: 5, trainMax: 100,
     metro: true, metroVol: 0.6, metroSub: 1, countIn: 1, countEach: false,
     drums: true, drumVol: 0.7, songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
+    tapLat: 30, ytShow: true,
   });
   const offsets = load(OFFKEY, {});
+  // Per-chart song source: { mode: 'file' | 'youtube' | 'external', yt, len, first }
+  const SRCKEY = 'pocket.sources.v1';
+  const sources = load(SRCKEY, {});
+  const X = window.PocketExternal;
   const KITKEY = 'pocket.kit.v1';
   const Kit = window.PocketKit;
   const K = load(KITKEY, Kit.defaultKit());
@@ -27,11 +32,14 @@
   const engine = new Engine();
   const hw = new Highway($('hw'));
   const tl = new Timeline($('tl'), {
-    onSeek: (t) => { engine.seek(t); },
+    onSeek: (t) => { seekTo(t); },
     onLoop: (a, b) => { setLoop(a, b, true); },
   });
 
-  const st = { chart: null, loop: false, loopA: 0, loopB: 3, file: null, songName: null };
+  const st = { chart: null, loop: false, loopA: 0, loopB: 3, file: null, songName: null, mode: 'file', armed: null };
+  const yt = new X.YouTubeSource($('ytMount'));
+  const isExt = () => st.mode === 'external';
+  const isYt = () => st.mode === 'youtube';
 
   // ---------- toast ----------
   let toastT = 0;
@@ -64,8 +72,8 @@
     });
     $('loopA').max = $('loopB').max = chart.bars.length;
     setLoop(0, Math.min(3, chart.bars.length - 1), false);
-    // Per-chart sync offset
-    setOffset(offsets[chart.title] || 0, false);
+    // Per-chart song source and sync offset
+    applySource();
     updateBpm();
     if (wasPlaying) togglePlay();
   }
@@ -105,11 +113,12 @@
   }
 
   function openSongFile(file) {
+    if (st.mode !== 'file') setSourceMode('file');
     const url = URL.createObjectURL(file);
     engine.setSong(url);
     st.songName = file.name;
     $('songName').textContent = file.name;
-    $('songBox').classList.remove('empty');
+    updateNudge();
     engine.song.addEventListener('error', () => toast(`Your browser can't play ${file.name}. Try MP3 or WAV.`, true));
     toast('Song loaded. Adjust the sync offset until the notes line up.');
   }
@@ -211,6 +220,11 @@
     const c = st.chart; if (!c) return;
     a = clamp(a | 0, 0, c.bars.length - 1); b = clamp(b | 0, a, c.bars.length - 1);
     st.loopA = a; st.loopB = b;
+    if (isExt()) {
+      // No looping with an external player; a section tap just picks where the next start begins.
+      if (fromSection && !engine.playing) { engine.pausedAt = c.bars[a].t; toast(`Next start: bar ${a + 1}. Press Arm when ready.`); }
+      enable = false;
+    }
     if (enable != null && enable !== false) st.loop = true;
     else if (enable === false) st.loop = false;
     $('loop').checked = st.loop;
@@ -232,45 +246,114 @@
   function togglePlay() {
     if (!st.chart) return;
     if (engine.playing) engine.pause();
+    else if (isExt()) { if (st.armed) cancelArm(); else arm(); }
     else {
       let from = engine.pausedAt;
       if (from >= st.chart.duration - 0.05) from = 0;
       if (st.loop && (from < engine.opts.loopStart || from >= engine.opts.loopEnd)) from = engine.opts.loopStart;
       engine.play(from);
+      // Start the video inside this click or key press, so the browser lets it play with sound.
+      if (isYt()) yt.start(engine.anchors[0].chart + engine.opts.songOffset, engine.rate);
     }
     syncPlayBtn();
   }
+  // Seeking while an external player runs would lose the sync, so it waits until you pause.
+  function seekTo(t) {
+    if (isExt() && engine.playing) { toast('The chart is following your external player. Pause first, then arm again to start somewhere else.'); return; }
+    engine.seek(t);
+  }
   function syncPlayBtn() {
     const b = $('play');
-    b.textContent = engine.playing ? '❚❚' : '▶';
+    b.textContent = engine.playing ? '❚❚' : st.armed ? '✕' : '▶';
     b.classList.toggle('on', engine.playing);
-    b.setAttribute('aria-label', engine.playing ? 'Pause' : 'Play');
+    b.setAttribute('aria-label', engine.playing ? 'Pause' : st.armed ? 'Cancel arm' : isExt() ? 'Arm' : 'Play');
   }
   function stepBar(d) {
     const c = st.chart; if (!c) return;
     const cur = c.barAt(Math.max(0, engine.now() + 0.01));
     const target = c.bars[clamp(cur.i + d, 0, c.bars.length - 1)];
-    engine.seek(target.t);
+    seekTo(target.t);
   }
-  function toStart() { engine.seek(st.loop ? engine.opts.loopStart : 0); }
+  function toStart() { seekTo(st.loop ? engine.opts.loopStart : 0); }
+
+  // ---------- external player: arm, then tap on the first hit ----------
+  const firstNoteT = () => (st.chart && st.chart.notes.length ? st.chart.notes[0].t : 0);
+  function firstSongT() { const v = X.parseTime($('extFirst').value); return v == null ? firstNoteT() : v; }
+  // Where chart time t falls in the external song.
+  const songTimeOf = (t) => t - firstNoteT() + firstSongT() + engine.opts.songOffset;
+
+  function arm() {
+    const c = st.chart; if (!c || engine.playing) return;
+    const ctx = engine.ensure();
+    if (ctx.state === 'suspended') ctx.resume();
+    const first = firstNoteT();
+    let target = first, big, small;
+    const p = engine.pausedAt;
+    if (p > first + 0.5 && p < c.duration - 0.5) {
+      const bar = c.barAt(p);
+      target = Math.max(bar.t, first);
+      big = `Play the song from about ${X.fmtTime(songTimeOf(target) - 4)}, then tap on beat 1 of bar ${bar.i + 1}`;
+      small = `Bar ${bar.i + 1} is at ${X.fmtTime(songTimeOf(target), true)} in the song.`;
+    } else {
+      big = 'Start the song, then tap on the first hit';
+      small = `It comes at about ${X.fmtTime(songTimeOf(first), true)} in the song.`;
+    }
+    st.armed = { target };
+    $('armBig').textContent = big;
+    $('armSmall').textContent = `${small} Tap Space, Enter, or anywhere on this screen. Esc cancels.`;
+    $('armMsg').classList.add('show');
+    $('arm').textContent = 'Cancel arm';
+    syncPlayBtn();
+  }
+  function cancelArm() {
+    if (!st.armed) return;
+    st.armed = null;
+    $('armMsg').classList.remove('show');
+    $('arm').textContent = 'Arm: start on my tap';
+    syncPlayBtn();
+  }
+  function tap(e) {
+    const a = st.armed; if (!a) return;
+    const ctx = engine.ensure();
+    // The event fired a little before this code ran: measure from the event itself.
+    const lag = e && e.timeStamp ? clamp(performance.now() - e.timeStamp, 0, 200) : 0;
+    const tapCtx = ctx.currentTime - lag / 1000;
+    // You tap a touch after you hear the hit, and our own sound reaches you outLatency after scheduling.
+    const heard = tapCtx - S.tapLat / 1000 - engine.outLatency();
+    cancelArm();
+    engine.startAt(heard, a.target - engine.opts.songOffset);
+    syncPlayBtn();
+  }
 
   // ---------- speed ----------
-  function setSpeed(pct, quiet) {
+  // dir: -1 or 1 when stepping with buttons or keys (YouTube then moves to its next allowed speed).
+  function setSpeed(pct, quiet, dir) {
+    if (isExt()) {
+      showSpeed(100); engine.setRate(1);
+      if (!quiet) toast("Speed stays at 100% with an external player.");
+      return;
+    }
     pct = clamp(Math.round(pct), 25, 150);
+    if (isYt()) pct = clamp(Math.round((dir ? yt.stepRate(S.speed / 100, dir) : yt.snapRate(pct / 100)) * 100), 25, 150);
     S.speed = pct; persist();
-    $('speed').value = pct; $('speedPct').textContent = pct;
+    showSpeed(pct);
     engine.setRate(pct / 100);
-    updateBpm();
     if (!quiet) toast(`Speed ${pct}%`);
   }
+  function showSpeed(pct) {
+    $('speed').value = pct; $('speedPct').textContent = pct;
+    updateBpm();
+  }
+  const curPct = () => (isExt() ? 100 : S.speed);
   function updateBpm() {
     const c = st.chart; if (!c) return;
     const bpm = c.bpmAt(Math.max(0, engine.now()));
-    $('bpmRead').textContent = `${Math.round(bpm * S.speed / 100)} BPM (song ${Math.round(bpm)})`;
+    $('bpmRead').textContent = `${Math.round(bpm * curPct() / 100)} BPM (song ${Math.round(bpm)})`;
   }
   engine.onLoop = () => {
-    if (!S.trainer) return null;
-    const next = Math.min(S.trainMax, S.speed + S.trainStep);
+    if (!S.trainer || isExt()) return null;
+    let next = Math.min(S.trainMax, S.speed + S.trainStep);
+    if (isYt()) { next = Math.round(yt.stepRate(S.speed / 100, 1) * 100); if (next > S.trainMax) return null; }
     if (next === S.speed) return null;
     S.speed = next; persist();
     setTimeout(() => { $('speed').value = next; $('speedPct').textContent = next; updateBpm(); toast(`Next pass at ${next}%`); }, 150);
@@ -278,12 +361,101 @@
   };
 
   // ---------- song offset ----------
+  // Offsets are kept per chart and per source: a file, a YouTube upload and a Spotify track rarely line up the same.
+  const offKey = () => (st.mode === 'file' ? st.chart.title : `${st.chart.title}|${st.mode}`);
   function setOffset(ms, store = true) {
     ms = Math.round(clamp(+ms || 0, -10000, 10000));
+    const before = engine.opts.songOffset;
     $('songOffset').value = ms;
     engine.opts.songOffset = ms / 1000;
     engine._seekHold = 0;
-    if (store && st.chart) { offsets[st.chart.title] = ms; save(OFFKEY, offsets); }
+    // With an external player the song can't move, so the chart moves instead, without stopping.
+    if (isExt() && engine.playing) engine.shift(ms / 1000 - before);
+    if (store && st.chart) { offsets[offKey()] = ms; save(OFFKEY, offsets); }
+    updateNudge();
+  }
+  const nudge = (d) => setOffset((+$('songOffset').value || 0) + d);
+  function updateNudge() {
+    const ms = Math.round(engine.opts.songOffset * 1000);
+    $('nudgeRead').textContent = `${ms > 0 ? '+' : ''}${ms} ms`;
+    const on = isExt() || (isYt() && !!yt.videoId) || (st.mode === 'file' && !!engine.song);
+    $('nudge').classList.toggle('show', on);
+  }
+
+  // ---------- song source ----------
+  function srcCur() {
+    const t = st.chart ? st.chart.title : '';
+    return sources[t] || (sources[t] = { mode: 'file', yt: '', len: '', first: '' });
+  }
+  const saveSrc = () => save(SRCKEY, sources);
+
+  function applySource() {
+    const s = srcCur();
+    $('ytUrl').value = s.yt || '';
+    $('extLen').value = s.len || '';
+    $('extFirst').value = s.first || '';
+    $('extFirst').placeholder = X.fmtTime(firstNoteT(), true);
+    setSourceMode(s.mode || 'file', false);
+  }
+
+  function setSourceMode(mode, store = true) {
+    if (mode !== st.mode && engine.playing) { engine.pause(); syncPlayBtn(); }
+    cancelArm();
+    st.mode = mode;
+    if (store) { srcCur().mode = mode; saveSrc(); }
+    $('srcMode').value = mode;
+    $('paneFile').classList.toggle('show', mode === 'file');
+    $('paneYt').classList.toggle('show', mode === 'youtube');
+    $('paneExt').classList.toggle('show', mode === 'external');
+    $('songVolRow').hidden = mode === 'external';
+    // An external player can't be slowed down or rewound from here.
+    const ext = mode === 'external';
+    ['slower', 'faster', 'speed', 'trainer', 'trainStep', 'trainMax', 'loop', 'loopA', 'loopB'].forEach(id => { $(id).disabled = ext; });
+    $('speedLock').hidden = !ext; $('loopLock').hidden = !ext;
+    if (ext) setLoop(st.loopA, st.loopB, false);
+    setSpeed(S.speed, true);
+    // YouTube
+    if (mode === 'youtube') {
+      const id = X.parseYouTube(srcCur().yt);
+      if (id && id !== yt.videoId) loadYt(srcCur().yt, false);
+      $('ytFileHint').hidden = location.protocol !== 'file:';
+    } else yt.stop();
+    showYtBox();
+    setOffset(st.chart ? offsets[offKey()] || 0 : 0, false);
+    checkLength();
+    syncPlayBtn();
+  }
+
+  function showYtBox() { $('ytBox').hidden = !(isYt() && yt.videoId && S.ytShow); $('ytShow').checked = S.ytShow; }
+  function loadYt(url, announce = true) {
+    const id = X.parseYouTube(url);
+    if (!id) { toast("That doesn't look like a YouTube link.", true); return; }
+    srcCur().yt = url.trim(); saveSrc();
+    if (engine.playing) { engine.pause(); syncPlayBtn(); }
+    $('ytRates').textContent = 'Loading the video…';
+    yt.load(id).catch((e) => { $('ytRates').textContent = ''; toast(e.message || String(e), true); });
+    showYtBox(); updateNudge();
+    if (announce && location.protocol === 'file:') toast('If the video won\'t play, open Pocket with start.bat.', true);
+  }
+  yt.onReady = () => {
+    yt.setVolume(Math.min(1, S.songVol) * 100);
+    $('ytRates').textContent = `Speeds YouTube allows: ${yt.rates.filter(r => r >= 0.25 && r <= 1.5).map(r => Math.round(r * 100) + '%').join(', ')}. Pocket snaps to the nearest one.`;
+    if (isYt()) setSpeed(S.speed, true);
+  };
+  yt.onError = (msg) => { $('ytRates').textContent = ''; toast(msg, true); };
+
+  // Warn when the song you'll play is a different length from the chart (radio edit, live take...).
+  function checkLength() {
+    const el = $('extLen'), note = $('extLenNote'), c = st.chart;
+    const raw = el.value.trim(), len = X.parseTime(raw);
+    el.classList.toggle('bad', !!raw && len == null);
+    $('extFirst').classList.toggle('bad', !!$('extFirst').value.trim() && X.parseTime($('extFirst').value) == null);
+    note.textContent = '';
+    if (!c || len == null) return;
+    const implied = c.duration - firstNoteT() + firstSongT();
+    if (Math.abs(len - implied) > 2) {
+      note.textContent = `The chart runs to about ${X.fmtTime(implied)} of song time, but your song is ${X.fmtTime(len)}. It may be a different version or edit of the song, so the sync could drift in places.`;
+    }
   }
 
   // ---------- bind UI ----------
@@ -296,8 +468,8 @@
     $('toStart').addEventListener('click', toStart);
 
     $('speed').addEventListener('input', (e) => setSpeed(+e.target.value, true));
-    $('slower').addEventListener('click', () => setSpeed(S.speed - 5));
-    $('faster').addEventListener('click', () => setSpeed(S.speed + 5));
+    $('slower').addEventListener('click', () => setSpeed(S.speed - 5, false, -1));
+    $('faster').addEventListener('click', () => setSpeed(S.speed + 5, false, 1));
     const trainerUI = () => $('trainerOpts').classList.toggle('show', S.trainer);
     $('trainer').checked = S.trainer; trainerUI();
     $('trainer').addEventListener('change', (e) => { S.trainer = e.target.checked; persist(); trainerUI(); if (S.trainer && !st.loop) toast('Turn on Loop bars to use the speed trainer.'); });
@@ -318,7 +490,7 @@
     bindCheck('countEach', 'countEach', () => { engine.opts.countInEachLoop = S.countEach; });
     bindCheck('drums', 'drums', () => { engine.opts.drums = S.drums; engine.applyVolumes(); });
     bindVal('drumVol', 'drumVol', () => { engine.opts.drumVol = S.drumVol; engine.applyVolumes(); });
-    bindVal('songVol', 'songVol', () => { engine.opts.songVol = S.songVol; engine.applyVolumes(); });
+    bindVal('songVol', 'songVol', () => { engine.opts.songVol = S.songVol; engine.applyVolumes(); yt.setVolume(Math.min(1, S.songVol) * 100); });
     bindVal('noteSpeed', 'noteSpeed', () => { hw.lookahead = 4.8 - S.noteSpeed; });
     bindCheck('beats', 'beats', () => { hw.showBeats = S.beats; });
     bindCheck('mirror', 'mirror', () => { hw.mirror = S.mirror; hw.setLanes(K.pieces); });
@@ -348,8 +520,21 @@
 
     $('songOffset').addEventListener('change', (e) => setOffset(e.target.value));
     document.querySelectorAll('[data-off]').forEach(b => b.addEventListener('click', () => setOffset((+$('songOffset').value || 0) + +b.dataset.off)));
-    $('songRemove').addEventListener('click', () => { engine.setSong(null); $('songName').textContent = 'No song audio loaded'; $('songBox').classList.add('empty'); });
-    $('songBox').classList.add('empty');
+    document.querySelectorAll('[data-nudge]').forEach(b => b.addEventListener('click', (e) => nudge(+b.dataset.nudge * (e.shiftKey ? 5 : 1))));
+    $('songRemove').addEventListener('click', () => { engine.setSong(null); $('songName').textContent = 'No song audio loaded'; updateNudge(); });
+
+    // Song source
+    $('srcMode').addEventListener('change', (e) => setSourceMode(e.target.value));
+    $('ytLoad').addEventListener('click', () => loadYt($('ytUrl').value));
+    $('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadYt($('ytUrl').value); } });
+    $('ytShow').addEventListener('change', (e) => { S.ytShow = e.target.checked; persist(); showYtBox(); });
+    $('ytHide').addEventListener('click', () => { S.ytShow = false; persist(); showYtBox(); });
+    $('extLen').addEventListener('change', (e) => { srcCur().len = e.target.value.trim(); saveSrc(); checkLength(); });
+    $('extFirst').addEventListener('change', (e) => { srcCur().first = e.target.value.trim(); saveSrc(); checkLength(); });
+    $('tapLat').value = S.tapLat;
+    $('tapLat').addEventListener('change', (e) => { S.tapLat = clamp(+e.target.value || 0, 0, 300); e.target.value = S.tapLat; persist(); });
+    $('arm').addEventListener('click', () => { if (st.armed) cancelArm(); else if (engine.playing) toast('Pause first, then arm again.'); else arm(); });
+    $('armMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); tap(e); });
     $('source').addEventListener('change', (e) => { if (st.file) parseChart(+e.target.value); });
 
     // Drag and drop
@@ -364,15 +549,20 @@
 
     // Keys
     window.addEventListener('keydown', (e) => {
-      if (e.target.closest('input[type=number], select') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tgt = e.target instanceof Element ? e.target : document.body;
+      if (tgt.closest('input[type=number], input[type=text], input[type=url], select') || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
+      if (st.armed && (k === ' ' || k === 'Enter')) { e.preventDefault(); tap(e); return; }
+      if (k === 'Escape' && st.armed) { cancelArm(); return; }
       if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); togglePlay(); }
+      else if (isExt() && (k === 'Enter' && !tgt.closest('button, a') || k === 't' || k === 'T')) { e.preventDefault(); if (!engine.playing) arm(); }
+      else if (e.code === 'Comma' || e.code === 'Period') { e.preventDefault(); nudge((e.code === 'Comma' ? -1 : 1) * (e.shiftKey ? 50 : 10)); }
       else if (k === 'ArrowLeft') { e.preventDefault(); stepBar(-1); }
       else if (k === 'ArrowRight') { e.preventDefault(); stepBar(1); }
       else if (k === 'Home') { e.preventDefault(); toStart(); }
       else if (k === 'l' || k === 'L') setLoop(st.loopA, st.loopB, !st.loop);
-      else if (k === '[') setSpeed(S.speed - 5);
-      else if (k === ']') setSpeed(S.speed + 5);
+      else if (k === '[') setSpeed(S.speed - 5, false, -1);
+      else if (k === ']') setSpeed(S.speed + 5, false, 1);
       else if (k === 'm' || k === 'M') { $('metro').click(); toast(S.metro ? 'Metronome on' : 'Metronome off'); }
     });
 
@@ -388,7 +578,8 @@
     if (c && engine.playing && !engine.opts.loop && t > c.duration + 0.3) {
       engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
     }
-    engine.syncSong();
+    engine.syncSong(st.mode === 'file');
+    if (isYt()) yt.sync(engine);
     hw.draw(c, t, { loop: st.loop, loopStart: engine.opts.loopStart, loopEnd: engine.opts.loopEnd, countIn: engine.countIn() });
     tl.draw(t, st);
     if (c) {
@@ -416,5 +607,5 @@
   setSpeed(S.speed, true);
   requestAnimationFrame(frame);
 
-  window.Pocket = { engine, hw, st, setChart, routeFile };
+  window.Pocket = { engine, hw, st, yt, setChart, routeFile, setSourceMode, arm, tap };
 })();

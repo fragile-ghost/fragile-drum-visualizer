@@ -6,6 +6,8 @@ A browser app for practicing drum parts. Open a drum chart, watch the notes trav
 
 Double-click `index.html`. It runs straight from the folder in Chrome, Edge or Firefox, with no install or build step. A built-in demo groove loads so there is something to play right away.
 
+To play along with YouTube videos, double-click `start.bat` instead. It serves the folder at http://localhost:8765 and opens your browser there, because YouTube usually refuses to play inside a page opened straight from a file. It uses Python if you have it, otherwise a small PowerShell server (`serve.ps1`). Close its window to stop it.
+
 ## Charts it opens
 
 - **MIDI** (`.mid`, `.midi`): drums are read from channel 10 using the General MIDI drum map. If a file has no channel 10, the busiest channel is used and you can switch channels under View, Drum part. Marker events become sections.
@@ -19,8 +21,16 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 - Bar looping: drag across the timeline, type bar numbers, or tap a section chip.
 - Metronome (beats, 8ths or 16ths) and a 1 or 2 bar count-in, optionally before every loop.
 - Synthesized drum sounds for the chart, so you can hear the part.
-- Song audio: load an MP3, WAV or similar, then set the sync offset in milliseconds. The offset is remembered per chart. Slowing down keeps the song's pitch.
+- Song sync, with three song sources (Sound, Song source). Each chart remembers its source and its own sync offset for each source. Press `,` or `.` while playing to nudge the offset by 10 ms (Shift for 50).
 - Note speed, beat and bar lines, and a left-handed (mirrored) kit.
+
+## Playing along with a song
+
+- **Audio file**: load an MP3, WAV or similar and it plays in step with the chart. Slowing down keeps the song's pitch, and loops jump the song back too.
+- **YouTube video**: paste a link and press Load. The video sits in a small box on the stage (drag its corner to resize, or hide it), and Pocket starts, pauses, loops and slows it with the chart. YouTube only offers certain speeds (usually 25%, 50%, 75%, 100%, 125%, 150%), so the speed control snaps to those. Some uploads don't allow embedding; try another upload of the song if one refuses. Use `start.bat` for this mode.
+- **External player** (Spotify, Apple Music, a YouTube tab, a CD, anything): Pocket can't control another app, so you start the chart by tapping. Enter the song length and, if you like, where the first chart note falls in the song. If the length is more than 2 seconds off the chart's, Pocket warns you it may be a different edit. Press **Arm** (or T), start the song, and tap Space, Enter or the screen on the first hit. If you paused partway, arm again and Pocket tells you which bar to tap on and roughly where it is in the song. Tap latency (30 ms to start with) makes up for tapping a touch after you hear the hit. While it plays, nudge with `,` `.` or the − + buttons on the stage. Speed stays at 100%, and looping and seeking are off, because Pocket can't slow down or rewind the other app.
+
+**Why no direct Spotify control?** Spotify's Web Playback SDK only works with a Spotify Premium account, a developer app registered with Spotify, and a sign-in each time, so External player mode is the way to use Spotify.
 
 ## Kit map view
 
@@ -34,7 +44,7 @@ With a single kick pedal (the default), kicks that come faster than the gap you 
 
 **Note mapping for this chart** lists every drum sound in the open chart, with how many hits each has. You can send any sound to a different piece or turn it off. Your kit and mappings are saved in the browser.
 
-Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop, [ ] speed, M metronome.
+Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop, [ ] speed, M metronome, `,` `.` nudge sync, T arm (External player), Esc cancel arm.
 
 ## Code layout
 
@@ -46,6 +56,8 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 | `js/audio.js` | Playback clock, look-ahead scheduler, metronome, drum synth, song sync |
 | `js/highway.js` | Canvas drawing: kit map view with draggable pads, and the straight-lane highway |
 | `js/timeline.js` | Overview strip with sections, density, loop and playhead |
+| `js/external.js` | YouTube player sync (IFrame Player API) and time helpers for External player mode |
+| `start.bat`, `serve.ps1` | Serve the folder on localhost so YouTube embeds play |
 | `js/app.js` | UI wiring and saved settings |
 | `vendor/alphaTab.min.js` | alphaTab 1.9.0 (MPL-2.0), used only to read Guitar Pro and MusicXML files |
 

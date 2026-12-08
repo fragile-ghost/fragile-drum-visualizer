@@ -30,6 +30,20 @@
     <canvas id="hw" aria-label="Note highway"></canvas>
     <button class="btn small arrange" id="arrange" type="button">Arrange pads</button>
     <div class="arrange-tip" id="arrangeTip">Drag each pad to where that piece sits on your kit. Pads snap to the grid.</div>
+    <div class="yt-box" id="ytBox" hidden>
+      <div class="yt-bar"><span>YouTube</span><button class="btn small" id="ytHide" type="button" aria-label="Hide video">Hide</button></div>
+      <div class="yt-frame"><div id="ytMount"></div></div>
+    </div>
+    <div class="arm-msg" id="armMsg" role="status" aria-live="assertive">
+      <div class="big" id="armBig">Start the song, then tap on the first hit</div>
+      <div class="small" id="armSmall">Tap Space, Enter, or anywhere on this screen. Esc cancels.</div>
+    </div>
+    <div class="nudge" id="nudge">
+      <span>Sync</span>
+      <button class="btn small" type="button" data-nudge="-10" aria-label="Lower sync offset 10 ms">−</button>
+      <b id="nudgeRead">0 ms</b>
+      <button class="btn small" type="button" data-nudge="10" aria-label="Raise sync offset 10 ms">+</button>
+    </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="drop" id="drop"><div>Drop a chart (MIDI, Guitar Pro) or a song audio file</div></div>
   </main>
@@ -48,6 +62,7 @@
         <label>Add <input type="number" id="trainStep" min="1" max="25" value="5">%</label>
         <label>up to <input type="number" id="trainMax" min="30" max="150" value="100">%</label>
       </div>
+      <p class="hint warn" id="speedLock" hidden>Speed is fixed at 100% because Pocket can't change an external player's speed.</p>
     </section>
 
     <section class="card">
@@ -59,6 +74,7 @@
       </div>
       <div class="chips" id="sections"></div>
       <p class="hint">Drag across the timeline below to pick bars, or tap a section.</p>
+      <p class="hint warn" id="loopLock" hidden>Looping is off with an external player, because Pocket can't rewind it. Tap a section to choose where the next start begins.</p>
     </section>
 
     <section class="card">
@@ -83,8 +99,42 @@
       <label class="check"><input type="checkbox" id="drums" checked> Play the chart's drums</label>
       <label class="grow">Drum volume <input type="range" id="drumVol" min="0" max="1" step="0.05" value="0.7"></label>
       <div class="song-box" id="songBox">
-        <div class="song-name" id="songName">No song audio loaded</div>
-        <label class="grow">Song volume <input type="range" id="songVol" min="0" max="1.5" step="0.05" value="0.9"></label>
+        <label class="grow">Song source
+          <select id="srcMode">
+            <option value="file">Audio file</option>
+            <option value="youtube">YouTube video</option>
+            <option value="external">External player (Spotify or any app)</option>
+          </select>
+        </label>
+        <div class="src-pane" id="paneFile">
+          <div class="song-name" id="songName">No song audio loaded</div>
+          <div class="row"><label class="btn small" for="songFile">Choose audio file</label><button class="btn small" id="songRemove" type="button">Remove song</button></div>
+        </div>
+        <div class="src-pane" id="paneYt">
+          <div class="row">
+            <input type="url" id="ytUrl" class="grow-input" placeholder="Paste a YouTube link" aria-label="YouTube link">
+            <button class="btn small" id="ytLoad" type="button">Load</button>
+          </div>
+          <label class="check"><input type="checkbox" id="ytShow" checked> Show the video</label>
+          <p class="hint warn" id="ytFileHint">YouTube videos usually won't play when Pocket is opened straight from the folder. Close this tab and double-click <b>start.bat</b> instead.</p>
+          <p class="hint" id="ytRates"></p>
+        </div>
+        <div class="src-pane" id="paneExt">
+          <p class="hint">Play the song in Spotify, a YouTube tab, or any player. Pocket can't control it, so you start the chart with a tap on the first hit.</p>
+          <div class="row">
+            <label>Song length <input type="text" id="extLen" class="time-input" placeholder="m:ss" inputmode="decimal"></label>
+          </div>
+          <div class="row">
+            <label>First chart note at song time <input type="text" id="extFirst" class="time-input wide" placeholder="0:00.000" inputmode="decimal"></label>
+          </div>
+          <p class="hint warn" id="extLenNote"></p>
+          <div class="row">
+            <label>Tap latency <input type="number" id="tapLat" min="0" max="300" step="5" value="30"> ms</label>
+          </div>
+          <button class="btn primary" id="arm" type="button">Arm: start on my tap</button>
+          <p class="hint">Speed stays at 100% and looping is off here, because Pocket can't slow down or rewind another app.</p>
+        </div>
+        <label class="grow" id="songVolRow">Song volume <input type="range" id="songVol" min="0" max="1.5" step="0.05" value="0.9"></label>
         <div class="offset">
           <span>Sync offset</span>
           <button class="btn small" data-off="-50">−50</button>
@@ -93,8 +143,7 @@
           <button class="btn small" data-off="10">+10</button>
           <button class="btn small" data-off="50">+50</button>
         </div>
-        <p class="hint">Milliseconds. Raise it if the song is late against the notes, lower it if the song is early. It is saved per chart.</p>
-        <button class="btn small" id="songRemove">Remove song</button>
+        <p class="hint">Milliseconds. Raise it if the song is late against the notes, lower it if the song is early. Press , or . while playing to nudge it (Shift for 50). It is saved per chart.</p>
       </div>
     </section>
 
@@ -139,6 +188,8 @@
         <dt>L</dt><dd>Loop on or off</dd>
         <dt>[ ]</dt><dd>Slower or faster</dd>
         <dt>M</dt><dd>Metronome</dd>
+        <dt>, .</dt><dd>Nudge song sync 10 ms (Shift 50)</dd>
+        <dt>T</dt><dd>External player: arm, then tap to start</dd>
       </dl>
     </section>
   </aside>
@@ -165,6 +216,7 @@
 <script src="js/audio.js"></script>
 <script src="js/highway.js"></script>
 <script src="js/timeline.js"></script>
+<script src="js/external.js"></script>
 <script src="js/app.js"></script>
 <script src="vendor/alphaTab.min.js" defer></script>
 </body>
