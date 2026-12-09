@@ -23,7 +23,7 @@
   const sources = load(SRCKEY, {});
   const X = window.PocketExternal;
   const Store = window.PocketStore;
-  const { makeWarp, warpOk } = window.PocketAudio;
+  const { makeWarp, warpOk, fitBeats, tempoFromTaps } = window.PocketAudio;
   const SONG_MAX = 50 * 1024 * 1024;   // songs bigger than this aren't kept across a refresh
   const KITKEY = 'pocket.kit.v1';
   const Kit = window.PocketKit;
@@ -82,7 +82,8 @@
       const la = clamp(+rec.loopA || 0, 0, nb - 1), lb = clamp(rec.loopB != null ? +rec.loopB || 0 : Math.min(3, nb - 1), la, nb - 1);
       setLoop(la, lb, false, false, true);
       applySource();
-      if (rec.pos > 0 && rec.pos < chart.duration - 0.05) engine.pausedAt = chart.barAt(rec.pos).t;
+      if (rec.pos < 0) engine.pausedAt = rec.pos;   // in the song's intro, before bar 1
+      else if (rec.pos > 0 && rec.pos < chart.duration - 0.05) engine.pausedAt = chart.barAt(rec.pos).t;
       if (rec.loop && !isExt()) setLoop(la, lb, true, false, true);
     } catch (e) {
       // Saved setup for this chart is unusable: start this chart fresh rather than stop.
@@ -127,7 +128,7 @@
   // Remember where the playhead is, so a refresh comes back to the same bar.
   function savePos() {
     if (!st.chart) return;
-    srcCur().pos = Math.max(0, engine.playing ? engine.now() : engine.pausedAt);
+    srcCur().pos = Math.max(engine.minT(), engine.playing ? engine.now() : engine.pausedAt);
     saveSrc();
   }
 
@@ -359,8 +360,9 @@
     if (engine.playing) { engine.pause(); savePos(); }
     else if (isExt()) { if (st.armed) cancelArm(); else arm(); }
     else {
-      let from = engine.pausedAt;
-      if (from >= st.chart.duration - 0.05) from = 0;
+      leadSync();
+      let from = Math.max(engine.minT(), engine.pausedAt);
+      if (from >= st.chart.duration - 0.05) from = engine.minT();
       if (st.loop && (from < engine.opts.loopStart || from >= engine.opts.loopEnd)) from = engine.opts.loopStart;
       engine.play(from);
       // Start the video inside this click or key press, so the browser lets it play with sound.
@@ -370,6 +372,7 @@
   }
   // Seeking while an external player runs would lose the sync, so it waits until you pause.
   function seekTo(t) {
+    leadSync();
     if (isExt() && engine.playing) { toast('The chart is following your external player. Pause first, then arm again to start somewhere else.'); return; }
     // Jumping outside the loop means you want to be somewhere else: turn the loop off rather than play past its end.
     if (st.loop && (t < engine.opts.loopStart - 1e-6 || t >= engine.opts.loopEnd - 1e-6)) { setLoop(st.loopA, st.loopB, false); toast('Loop off'); }
@@ -384,13 +387,18 @@
   }
   function stepBar(d) {
     const c = st.chart; if (!c) return;
-    const cur = c.barAt(Math.max(0, engine.now() + 0.01));
+    const now = engine.now();
+    if (now < -0.01 && d > 0 && !st.loop) { seekTo(0); return; }   // from the song's intro, next bar is bar 1
+    const cur = c.barAt(Math.max(0, now + 0.01));
     // While looping, bar steps stay inside the loop.
     const lo = st.loop ? st.loopA : 0, hi = st.loop ? st.loopB : c.bars.length - 1;
     const target = c.bars[clamp(cur.i + d, lo, hi)];
     seekTo(target.t);
   }
-  function toStart() { seekTo(st.loop ? engine.opts.loopStart : 0); }
+  // With a song attached, the start is the song's 0:00 (before bar 1 if it has an intro).
+  function toStart() { leadSync(); seekTo(st.loop ? engine.opts.loopStart : engine.minT()); }
+  // Tell the engine whether a song is attached, so it may sit in the song's intro before bar 1.
+  function leadSync() { engine.songLead = isYt() ? !!yt.ready : st.mode === 'file' && !!engine.song; }
 
   // ---------- external player: arm, then tap on the first hit ----------
   const firstNoteT = () => (st.chart && st.chart.notes.length ? st.chart.notes[0].t : 0);
@@ -633,37 +641,48 @@
   function endGuide() { st.guide = 0; guideText(''); }
   function onP(e) { if (st.guide) guidePoint(e); else addPoint(e); }
 
-  // ---------- tap along: measure the remaining offset from your taps on the song's beats ----------
+  // ---------- tap the beat: measure the song's tempo and where its beat sits against the chart ----------
   function startAlign() {
     endGuide();
-    st.align = { errs: [] };
-    $('alignBox').hidden = false; $('alignApply').disabled = true;
-    $('alignInfo').textContent = 'Play the song and tap A on every beat you hear. 8 taps or more.';
+    st.align = { taps: [] };
+    $('alignBox').hidden = false; $('alignApply').disabled = true; $('alignTempo').disabled = true;
+    $('alignInfo').textContent = 'Play the song and tap B on every beat you hear. 8 taps or more.';
   }
   function stopAlign() { st.align = null; $('alignBox').hidden = true; }
   function alignTap(e) {
     if (!st.align) startAlign();
     const s = songAtTap(e);
-    if (s == null) { toast('Play the song first, then tap A along with its beats.', true); return; }
-    const w = engine.songWarp(), c = w.toChart(s), beats = st.chart.beats;
-    let best = beats[0];
-    for (const b of beats) if (Math.abs(b.t - c) < Math.abs(best.t - c)) best = b;
-    const i = beats.indexOf(best), len = beats[i + 1] ? beats[i + 1].t - best.t : 0.5;
-    const err = s - w.toSong(best.t);   // positive: the song's beat came later than the map says
-    if (Math.abs(err) > len * w.slopeAt(best.t) * 0.3) return;   // too far from any beat: a stray tap
-    const E = st.align.errs; E.push(err); if (E.length > 32) E.shift();
-    const m = E.reduce((a, b) => a + b, 0) / E.length;
-    const sd = Math.sqrt(E.reduce((a, b) => a + (b - m) ** 2, 0) / E.length);
-    st.align.mean = m;
-    const ms = Math.round(m * 1000);
-    $('alignInfo').textContent = E.length < 8 ? `${E.length} taps so far…`
-      : `${E.length} taps: the song is ${Math.abs(ms)} ms ${ms >= 0 ? 'late' : 'early'} against the chart, give or take ${Math.round(sd * 1000)} ms. ${sd > 0.04 ? 'Your taps are spread out, so take this with a pinch of salt. ' : ''}Apply to correct it.`;
-    $('alignApply').disabled = E.length < 8;
+    if (s == null) { toast('Play the song first, then tap B along with its beats.', true); return; }
+    const T = st.align.taps;
+    if (T.length && (s < T[T.length - 1] || s - T[T.length - 1] > 2.5)) T.length = 0;   // a pause or a jump: start over
+    T.push(s); if (T.length > 32) T.shift();
+    const fit = fitBeats(T);
+    const r = fit && tempoFromTaps(fit, st.chart, engine.songWarp());
+    st.align.res = r;
+    if (T.length < 8 || !r) { $('alignInfo').textContent = `${T.length} taps so far…`; return; }
+    const ms = Math.round(r.phase * 1000), sd = Math.round(fit.sd * 1000);
+    $('alignInfo').textContent = `${T.length} taps · Song ${r.songBpm.toFixed(1)} BPM · chart ${Math.round(r.chartBpm * 10) / 10} · steady to ±${sd} ms. ` +
+      `The song's beat is ${Math.abs(ms)} ms ${ms >= 0 ? 'late' : 'early'} against the chart's. ${sd > 40 ? 'Your taps are spread out, so take this with a pinch of salt. ' : ''}` +
+      `Align beats fixes that without touching the tempo.${r.points ? '' : ' Keep tapping for a bar or two more to match the tempo as well.'}`;
+    $('alignApply').disabled = false;
+    $('alignTempo').disabled = !r.points;
   }
+  // Phase only: move the sync by the measured amount (at most half a beat), no tempo change.
   function applyAlign() {
-    if (!st.align || st.align.mean == null) return;
-    setOffset(Math.round((engine.opts.songOffset + st.align.mean) * 1000));
-    toast(`Sync offset now ${$('songOffset').value} ms`);
+    const r = st.align && st.align.res; if (!r) return;
+    setOffset(Math.round((engine.opts.songOffset + r.phase) * 1000));
+    toast(`Beats aligned: sync offset now ${$('songOffset').value} ms`);
+    stopAlign();
+  }
+  // Also match the tempo: pin the first and last whole bar you tapped through to your taps.
+  function applyTempo() {
+    const r = st.align && st.align.res; if (!r || !r.points) return;
+    const off = engine.opts.songOffset, [p1, p2] = r.points;
+    const list = pointsFor().filter(p => p.c < p1.c - 1e-3 || p.c > p2.c + 1e-3)
+      .concat(r.points.map(p => ({ c: p.c, s: p.s - off }))).sort((x, y) => x.c - y.c);
+    if (!warpOk(list)) { toast("Those taps don't fit with your other sync points. Clear them and try again.", true); return; }
+    setPoints(list);
+    toast(`Tempo matched: the chart now follows the song's ${r.songBpm.toFixed(1)} BPM here`);
     stopAlign();
   }
   const nudge = (d) => setOffset((+$('songOffset').value || 0) + d);
@@ -853,6 +872,7 @@
     $('alignBtn').addEventListener('click', () => (st.align ? stopAlign() : startAlign()));
     $('alignApply').addEventListener('click', applyAlign);
     $('alignStop').addEventListener('click', stopAlign);
+    $('alignTempo').addEventListener('click', applyTempo);
     $('tapLat').value = S.tapLat;
     $('tapLat').addEventListener('change', (e) => { S.tapLat = clamp(+e.target.value || 0, 0, 300); e.target.value = S.tapLat; persist(); });
     $('arm').addEventListener('click', () => { if (st.armed) cancelArm(); else if (engine.playing) toast('Pause first, then arm again.'); else arm(); });
@@ -878,7 +898,7 @@
       if (k === 'Escape' && st.armed) { cancelArm(); return; }
       if (k === 'Escape' && (st.guide || st.align)) { endGuide(); stopAlign(); return; }
       if (k === 'p' || k === 'P') { e.preventDefault(); onP(e); return; }
-      if (k === 'a' || k === 'A') { e.preventDefault(); alignTap(e); return; }
+      if (k === 'a' || k === 'A' || k === 'b' || k === 'B') { e.preventDefault(); alignTap(e); return; }
       if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); togglePlay(); }
       else if (isExt() && (k === 'Enter' && !tgt.closest('button, a') || k === 't' || k === 'T')) { e.preventDefault(); if (!engine.playing) arm(); }
       else if (e.code === 'Comma' || e.code === 'Period') { e.preventDefault(); nudge((e.code === 'Comma' ? -1 : 1) * (e.shiftKey ? 50 : 10)); }
@@ -918,6 +938,7 @@
     if (c && engine.playing && t > c.duration + 0.3) {
       engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
     }
+    leadSync();
     guard('song sync', () => engine.syncSong(st.mode === 'file'));
     if (isYt()) guard('YouTube sync', () => yt.sync(engine));
     // External player: the song clock started at your tap runs in real time; the chart follows it through the map.

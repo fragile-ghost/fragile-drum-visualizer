@@ -43,7 +43,7 @@
       this.density = d.map(v => v / mx);
     }
 
-    xOf(t) { return t / this.chart.duration * this.W; }
+    xOf(t) { return Math.max(0, t) / this.chart.duration * this.W; }
     barAtX(x) {
       const t = Math.max(0, Math.min(1, x / this.W)) * this.chart.duration;
       return this.chart.barAt(t).i;

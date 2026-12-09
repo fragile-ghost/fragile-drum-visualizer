@@ -97,12 +97,34 @@
       if (!this.playing) return this.pausedAt;
       return this.chartTimeAtCtx(this.ctx.currentTime - this.outLatency());
     }
-    // Countdown info for the visual count-in, or null.
+    // Earliest chart time you can be at. With a song attached whose intro comes before bar 1 (by the sync
+    // map), that is where the song starts: negative chart time, where nothing plays until bar 1.
+    minT() {
+      if (!this.songLead || !this.chart) return 0;
+      const m = this.songWarp().toChart(0);
+      return isFinite(m) ? Math.min(0, m) : 0;
+    }
+    // The song's own lead-in: the last bar before bar 1 is counted 4 3 2 1 on the beat of bar 1's tempo.
+    _lead() {
+      if (!this.songLead || !this.chart || this.minT() >= -1e-3) return null;
+      const b = this.chart.bars[0], beatLen = (b.end - b.t) / b.num;
+      return { beats: b.num, beatLen, from: -b.num * beatLen };
+    }
+    // Countdown info for the visual count-in, or null. During a song's intro before bar 1 it gives
+    // { wait: seconds until the drums } until the last bar, then the count like a count-in.
     countIn() {
       if (!this.playing) return null;
       const ct = this.ctx.currentTime - this.outLatency();
       let a = null;
       for (const x of this.anchors) if (x.ctx <= ct) a = x;
+      // An anchor set this very moment (the chart following a video) is not heard yet: the one in force is still it.
+      if (!a && this.anchors.length && !this.anchors[0].countIn) a = this.anchors[0];
+      if (a && !a.countIn) {
+        const L = this._lead(), t = this.chartTimeAtCtx(ct);
+        if (!L || t >= 0) return null;
+        if (t < L.from) return { wait: -t / Math.max(0.01, a.rate), remaining: 0, beats: L.beats, until: 0 };
+        return { remaining: L.beats - Math.floor((t - L.from) / L.beatLen), beats: L.beats, until: 0, lead: true };
+      }
       if (!a || !a.countIn) return null;
       const t = this.chartTimeAtCtx(ct);
       if (t >= a.countIn.until) return null;
@@ -114,6 +136,8 @@
     // the last click falls one beat before the next beat of the song, so the pulse carries on unbroken.
     _countInFor(start) {
       if (!this.chart || !this.opts.countInBars) return null;
+      // Starting inside a song's intro: the song's own lead-in counts you in instead.
+      if (this.songLead && start < -1e-3) return null;
       const bar = this.chart.barAt(start);
       const beatLen = 60 / bar.bpm * 4 / bar.den;
       const beats = bar.num * this.opts.countInBars;
@@ -161,7 +185,7 @@
 
     // Move the running chart back by d seconds (forward if d < 0) without stopping it.
     shift(d) {
-      if (!this.playing) { this.pausedAt = Math.max(0, this.pausedAt - d); return; }
+      if (!this.playing) { this.pausedAt = Math.max(this.minT(), this.pausedAt - d); return; }
       const ct = this.ctx.currentTime;
       const ch = this.chartTimeAtCtx(ct) - d;
       const ci = this._liveCountIn(ch);
@@ -174,7 +198,8 @@
       if (!this.playing) return;
       // Pausing during a count-in keeps the start point instead of moving back into the bars before it.
       const ci = this.countIn();
-      this.pausedAt = ci ? ci.until : Math.max(0, this.now());
+      // (A song's intro is real song time, so pausing there stays put.)
+      this.pausedAt = ci && ci.wait == null && !ci.lead ? ci.until : Math.max(this.minT(), this.now());
       this.playing = false;
       clearInterval(this._timer);
       this._stopLive();
@@ -182,7 +207,7 @@
     }
 
     seek(t) {
-      t = Math.max(0, Math.min(t, this.chart ? this.chart.duration : t));
+      t = Math.max(this.minT(), Math.min(t, this.chart ? this.chart.duration : t));
       if (this.playing) this.play(t); else this.pausedAt = t;
     }
 
@@ -239,6 +264,12 @@
           const t = ci.from + k * ci.beatLen;
           if (t >= from && t < to) this._click(at(t), k % (ci.beats / this.opts.countInBars) === 0, true);
         }
+      }
+      // A song's intro before bar 1: click its last bar on the beat, if the metronome is on.
+      const L = !ci && from < 0 && this.opts.metronome ? this._lead() : null;
+      if (L) for (let k = 0; k < L.beats; k++) {
+        const t = L.from + k * L.beatLen;
+        if (t >= from && t < to) this._click(at(t), k === 0, false);
       }
       // Nothing from the chart plays during a count-in.
       if (ci && from < ci.until) from = Math.min(to, ci.until);
@@ -458,5 +489,55 @@
     return true;
   }
 
-  window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk };
+  // Fit a steady beat to taps (song seconds). Taps may skip a beat. Returns { a, b, sd, idx } with
+  // tap i on beat idx[i] at song time a + b * idx[i] (b: seconds per beat), sd the taps' spread, or null.
+  function fitBeats(taps) {
+    const s = taps.slice().sort((x, y) => x - y);
+    if (s.length < 4) return null;
+    const d = s.slice(1).map((x, i) => x - s[i]).filter(x => x > 0.12).sort((x, y) => x - y);
+    if (d.length < 3) return null;
+    let b = d[d.length >> 1], a = s[0], idx = [];
+    for (let pass = 0; pass < 3; pass++) {
+      idx = s.map(x => Math.round((x - a) / b));
+      const n = s.length, mi = idx.reduce((p, q) => p + q, 0) / n, ms = s.reduce((p, q) => p + q, 0) / n;
+      let num = 0, den = 0;
+      for (let i = 0; i < n; i++) { num += (idx[i] - mi) * (s[i] - ms); den += (idx[i] - mi) ** 2; }
+      if (!(den > 0)) return null;
+      b = num / den; a = ms - b * mi;
+    }
+    const res = s.map((x, i) => x - (a + b * idx[i]));
+    const sd = Math.sqrt(res.reduce((p, q) => p + q * q, 0) / res.length);
+    return { a, b, sd, idx, n: s.length };
+  }
+  // Sync points that make the chart's beats land on a tapped beat (fitBeats result) from the first to the
+  // last whole bar the taps cover. Taps on every other beat (or twice a beat) are recognised.
+  // Returns { points: [{c, s}] (song times include the offset), songBpm, chartBpm } or null.
+  function tempoFromTaps(fit, chart, warp) {
+    if (!fit) return null;
+    const beats = chart.beats;
+    const c0 = warp.toChart(fit.a);
+    let j0 = 0;
+    for (let j = 0; j < beats.length; j++) if (Math.abs(beats[j].t - c0) < Math.abs(beats[j0].t - c0)) j0 = j;
+    const chartLen = (beats[j0 + 1] ? beats[j0 + 1].t - beats[j0].t : 0.5);
+    let per = fit.b, mul = 1;
+    const r = chartLen * warp.slopeAt(beats[j0].t) / per;     // chart beat / tapped beat, in song time
+    if (r > 1.6 && r < 2.5) mul = 2;                            // tapped twice a beat (8ths)
+    else if (r > 0.4 && r < 0.62) mul = 0.5;                    // tapped every other beat
+    const beat = per * mul;                                     // song seconds per chart beat
+    const last = Math.max(...fit.idx) * (1 / mul);
+    const songOf = (j) => fit.a + beat * (j - j0);
+    let first = null, end = null;
+    for (let j = j0; j < beats.length && j <= j0 + last + 1e-6; j++) if (beats[j].down) { if (first == null) first = j; end = j; }
+    const songBpm = 60 / beat;
+    // Phase: how far the tapped beat sits from the chart's beat, at the middle of the taps (within half a beat).
+    const sMid = fit.a + fit.b * Math.round(Math.max(...fit.idx) / 2), cMid = warp.toChart(sMid);
+    let jm = j0;
+    for (let j = 0; j < beats.length; j++) if (Math.abs(beats[j].t - cMid) < Math.abs(beats[jm].t - cMid)) jm = j;
+    const phase = sMid - warp.toSong(beats[jm].t);
+    const chartBpm = chart.bpmAt(beats[j0].t);
+    if (first == null || end === first) return { points: null, songBpm, chartBpm, phase };
+    return { points: [{ c: beats[first].t, s: songOf(first) }, { c: beats[end].t, s: songOf(end) }], songBpm, chartBpm, phase };
+  }
+
+  window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk, fitBeats, tempoFromTaps };
 })();

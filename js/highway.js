@@ -184,8 +184,17 @@
     }
 
     _countIn(ci) {
-      if (!ci || ci.remaining <= 0) return;
+      if (!ci) return;
       const g = this.g;
+      if (ci.wait != null) {   // a song's intro before bar 1
+        g.fillStyle = 'rgba(11,10,14,0.25)'; g.fillRect(0, 0, this.W, this.H);
+        g.fillStyle = '#ffd84d';
+        g.font = `700 ${Math.min(this.W, this.H) * 0.09}px "Barlow Condensed", system-ui, sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(`Drums in ${ci.wait.toFixed(1)} s`, this.W / 2, this.H * 0.42);
+        return;
+      }
+      if (ci.remaining <= 0) return;
       g.fillStyle = 'rgba(11,10,14,0.35)'; g.fillRect(0, 0, this.W, this.H);
       g.fillStyle = '#fff';
       g.font = `700 ${Math.min(this.W, this.H) * 0.22}px "Barlow Condensed", system-ui, sans-serif`;
