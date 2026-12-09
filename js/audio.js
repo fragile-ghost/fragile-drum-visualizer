@@ -27,6 +27,8 @@
       this.song = null;            // HTMLAudioElement
       this.songGain = null;
       this._seekHold = 0;
+      this._seekLead = 0.02;      // seconds the song lags after a seek; learned as it plays
+      this._seekCheck = false;    // measure the lag at the end of the next hold
       this._timer = null;
     }
 
@@ -104,16 +106,26 @@
       if (!a || !a.countIn) return null;
       const t = this.chartTimeAtCtx(ct);
       if (t >= a.countIn.until) return null;
-      const beat = Math.floor((t - a.chart) / a.countIn.beatLen);
+      const beat = Math.floor((t - a.countIn.from) / a.countIn.beatLen);
       return { remaining: a.countIn.beats - beat, beats: a.countIn.beats, until: a.countIn.until };
     }
 
+    // Count-in clicks sit on the song's beat grid: when starting between beats (after a pause),
+    // the last click falls one beat before the next beat of the song, so the pulse carries on unbroken.
     _countInFor(start) {
       if (!this.chart || !this.opts.countInBars) return null;
       const bar = this.chart.barAt(start);
       const beatLen = 60 / bar.bpm * 4 / bar.den;
       const beats = bar.num * this.opts.countInBars;
-      return { beats, beatLen, until: start, from: start - beats * beatLen };
+      let next = start;
+      for (const b of rangeOf(this.chart.beats, start - 1e-6, start + beatLen * 2)) { next = b.t; break; }
+      if (next - start > beatLen) next = start; // no beat nearby: count straight in
+      return { beats, beatLen, until: start, from: next - beats * beatLen };
+    }
+    // The count-in of the anchor in force at chart time ch, if it has not finished yet.
+    _liveCountIn(ch) {
+      const a = this.anchors[this.anchors.length - 1];
+      return a && a.countIn && ch < a.countIn.until ? a.countIn : null;
     }
 
     play(from) {
@@ -152,14 +164,17 @@
       if (!this.playing) { this.pausedAt = Math.max(0, this.pausedAt - d); return; }
       const ct = this.ctx.currentTime;
       const ch = this.chartTimeAtCtx(ct) - d;
+      const ci = this._liveCountIn(ch);
       this._stopLive();
-      this.anchors = [{ ctx: ct, chart: ch, rate: this.currentRate() }];
+      this.anchors = [{ ctx: ct, chart: ch, countIn: ci, rate: this.currentRate() }];
       this.cursor = ch;
     }
 
     pause() {
       if (!this.playing) return;
-      this.pausedAt = Math.max(0, this.now());
+      // Pausing during a count-in keeps the start point instead of moving back into the bars before it.
+      const ci = this.countIn();
+      this.pausedAt = ci ? ci.until : Math.max(0, this.now());
       this.playing = false;
       clearInterval(this._timer);
       this._stopLive();
@@ -175,9 +190,10 @@
       if (this.playing) {
         const ct = this.ctx.currentTime;
         const ch = this.chartTimeAtCtx(ct);
+        const ci = this._liveCountIn(ch);
         this.rate = r;
         this._stopLive();
-        this.anchors = [{ ctx: ct, chart: ch, rate: r }];
+        this.anchors = [{ ctx: ct, chart: ch, countIn: ci, rate: r }];
         this.cursor = ch;
       } else this.rate = r;
       if (this.song) this.song.playbackRate = r;
@@ -229,14 +245,19 @@
       if (from >= to) return;
       // Metronome
       if (this.opts.metronome) {
-        for (const b of rangeOf(c.beats, from, to)) {
-          this._click(at(b.t), b.down, false);
-          if (this.opts.metroSub > 1) {
-            const next = c.beats[c.beats.indexOf(b) + 1];
-            const len = next ? next.t - b.t : 60 / c.bpmAt(b.t);
-            for (let s = 1; s < this.opts.metroSub; s++) {
-              const st = b.t + len * s / this.opts.metroSub;
-              if (st < to) this._click(at(st), false, false, true);
+        const sub = this.opts.metroSub > 1 ? this.opts.metroSub : 1;
+        // Start one beat early: that beat's subdivisions can fall inside this window.
+        let i = firstIndex(c.beats, from);
+        if (sub > 1 && i > 0) i--;
+        for (; i < c.beats.length && c.beats[i].t < to; i++) {
+          const b = c.beats[i];
+          if (b.t >= from) this._click(at(b.t), b.down, false);
+          if (sub > 1) {
+            const next = c.beats[i + 1];
+            const len = next && next.bar === b.bar ? next.t - b.t : (c.bars[b.bar].end - c.bars[b.bar].t) / c.bars[b.bar].num;
+            for (let s = 1; s < sub; s++) {
+              const st = b.t + len * s / sub;
+              if (st >= from && st < to) this._click(at(st), false, false, true);
             }
           }
         }
@@ -335,23 +356,33 @@
       const nowMs = performance.now();
       if (a.paused) {
         if (nowMs < this._seekHold) return;
-        a.currentTime = want; a.play().catch(() => {});
-        this._seekHold = nowMs + 400;
+        a.currentTime = want + this._seekLead * rate; a.play().catch(() => {});
+        this._seekHold = nowMs + 400; this._seekCheck = true;
         return;
       }
       if (nowMs < this._seekHold) return;
-      if (Math.abs(a.currentTime - want) > 0.06) {
-        a.currentTime = want + 0.02 * rate;
-        this._seekHold = nowMs + 400;
+      const err = a.currentTime - want; // negative: the song is behind
+      if (this._seekCheck) {
+        // Learn how late a seek lands on this browser and file, so the next one aims ahead by that much.
+        this._seekCheck = false;
+        if (Math.abs(err) < 0.5) this._seekLead = Math.max(0, Math.min(0.4, this._seekLead - err / rate));
+      }
+      if (Math.abs(err) > 0.06) {
+        a.currentTime = want + this._seekLead * rate;
+        this._seekHold = nowMs + 400; this._seekCheck = true;
       }
     }
   }
 
-  // Items with .t in [from, to)
-  function* rangeOf(arr, from, to) {
+  // Index of the first item with .t >= from
+  function firstIndex(arr, from) {
     let lo = 0, hi = arr.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m].t < from) lo = m + 1; else hi = m; }
-    for (let i = lo; i < arr.length && arr[i].t < to; i++) yield arr[i];
+    return lo;
+  }
+  // Items with .t in [from, to)
+  function* rangeOf(arr, from, to) {
+    for (let i = firstIndex(arr, from); i < arr.length && arr[i].t < to; i++) yield arr[i];
   }
 
   window.PocketAudio = { Engine, rangeOf };

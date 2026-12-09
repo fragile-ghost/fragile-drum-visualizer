@@ -114,7 +114,8 @@
 
   function openSongFile(file) {
     if (st.mode !== 'file') setSourceMode('file');
-    const url = URL.createObjectURL(file);
+    if (st.songUrl) URL.revokeObjectURL(st.songUrl);
+    const url = st.songUrl = URL.createObjectURL(file);
     engine.setSong(url);
     st.songName = file.name;
     $('songName').textContent = file.name;
@@ -140,9 +141,10 @@
     const parts = [c.format, `${c.bars.length} bars`, `${c.notes.length} notes`, `${Math.round(c.startBpm)} BPM`, fmtTime(c.duration)];
     $('meta').textContent = parts.join(' · ');
     const sum = [];
-    if (c.moved) sum.push(`${c.moved} notes moved onto pieces you have`);
-    if (c.optional) sum.push(`${c.optional} fast kicks shown as optional (dashed)`);
-    if (c.unmapped) sum.push(`${c.unmapped} notes turned off or not in the drum map`);
+    const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+    if (c.moved) sum.push(`${many(c.moved, 'note', 'notes')} moved onto pieces you have`);
+    if (c.optional) sum.push(`${many(c.optional, 'fast kick', 'fast kicks')} shown as optional (dashed)`);
+    if (c.unmapped) sum.push(`${many(c.unmapped, 'note', 'notes')} turned off or not in the drum map`);
     $('kitSummary').textContent = sum.length ? sum.join('. ') + '.' : 'Every note in this chart fits your kit as written.';
     renderMap();
   }
@@ -209,7 +211,7 @@
       syncKitUI(); saveKit(); applyKitNow();
     });
     $('doublePedal').addEventListener('change', (e) => { K.doublePedal = e.target.checked; syncKitUI(); saveKit(); applyKitNow(); });
-    $('kickGap').addEventListener('change', (e) => { K.kickGapMs = clamp(+e.target.value || 110, 0, 1000); syncKitUI(); saveKit(); applyKitNow(); });
+    $('kickGap').addEventListener('change', (e) => { K.kickGapMs = numOr(e.target.value, 110, 0, 1000); syncKitUI(); saveKit(); applyKitNow(); });
     $('mapReset').addEventListener('click', () => { K.map = {}; saveKit(); applyKitNow(); });
     syncKitUI();
   }
@@ -260,6 +262,8 @@
   // Seeking while an external player runs would lose the sync, so it waits until you pause.
   function seekTo(t) {
     if (isExt() && engine.playing) { toast('The chart is following your external player. Pause first, then arm again to start somewhere else.'); return; }
+    // Jumping outside the loop means you want to be somewhere else: turn the loop off rather than play past its end.
+    if (st.loop && (t < engine.opts.loopStart - 1e-6 || t >= engine.opts.loopEnd - 1e-6)) { setLoop(st.loopA, st.loopB, false); toast('Loop off'); }
     engine.seek(t);
   }
   function syncPlayBtn() {
@@ -271,7 +275,9 @@
   function stepBar(d) {
     const c = st.chart; if (!c) return;
     const cur = c.barAt(Math.max(0, engine.now() + 0.01));
-    const target = c.bars[clamp(cur.i + d, 0, c.bars.length - 1)];
+    // While looping, bar steps stay inside the loop.
+    const lo = st.loop ? st.loopA : 0, hi = st.loop ? st.loopB : c.bars.length - 1;
+    const target = c.bars[clamp(cur.i + d, lo, hi)];
     seekTo(target.t);
   }
   function toStart() { seekTo(st.loop ? engine.opts.loopStart : 0); }
@@ -292,7 +298,7 @@
     if (p > first + 0.5 && p < c.duration - 0.5) {
       const bar = c.barAt(p);
       target = Math.max(bar.t, first);
-      big = `Play the song from about ${X.fmtTime(songTimeOf(target) - 4)}, then tap on beat 1 of bar ${bar.i + 1}`;
+      big = `Play the song from about ${X.fmtTime(Math.max(0, songTimeOf(target) - 4))}, then tap on beat 1 of bar ${bar.i + 1}`;
       small = `Bar ${bar.i + 1} is at ${X.fmtTime(songTimeOf(target), true)} in the song.`;
     } else {
       big = 'Start the song, then tap on the first hit';
@@ -352,6 +358,7 @@
   }
   engine.onLoop = () => {
     if (!S.trainer || isExt()) return null;
+    if (S.speed >= S.trainMax) return null; // already at (or above) the target speed: never slow down
     let next = Math.min(S.trainMax, S.speed + S.trainStep);
     if (isYt()) { next = Math.round(yt.stepRate(S.speed / 100, 1) * 100); if (next > S.trainMax) return null; }
     if (next === S.speed) return null;
@@ -575,7 +582,7 @@
   function frame() {
     const c = st.chart;
     let t = engine.now();
-    if (c && engine.playing && !engine.opts.loop && t > c.duration + 0.3) {
+    if (c && engine.playing && t > c.duration + 0.3) {
       engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
     }
     engine.syncSong(st.mode === 'file');
@@ -601,6 +608,8 @@
 
   function fmtTime(s) { s = Math.max(0, s); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  // A number typed into a field, clamped; blank or unreadable gives the default (0 is a real value).
+  function numOr(s, d, a, b) { const v = String(s).trim() === '' ? NaN : +s; return clamp(Number.isFinite(v) ? v : d, a, b); }
 
   bind();
   setChart(Chart.makeDemo(), [], null);

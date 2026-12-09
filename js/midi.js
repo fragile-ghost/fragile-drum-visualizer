@@ -16,6 +16,7 @@
     const format = u16(), ntrks = u16(), division = u16();
     p += hlen - 6;
     if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+    if (!division) throw new Error('This MIDI file is damaged (its timing is missing).');
 
     const out = { format, division, notes: [], tempos: [], timeSigs: [], markers: [], trackNames: [] };
 
@@ -23,22 +24,28 @@
       // Skip unknown chunks
       let id = str(4), len = u32();
       while (id !== 'MTrk' && p < d.length) { p += len; id = str(4); len = u32(); }
-      const end = p + len;
-      let tick = 0, status = 0;
+      // A damaged length can claim more data than the file has; never read past the end.
+      const end = Math.min(p + len, d.length);
+      let tick = 0, status = 0, runStatus = 0;
       while (p < end) {
         tick += vlq();
         let b = d[p];
-        if (b & 0x80) { status = b; p++; } // else running status
+        if (b & 0x80) { status = b; p++; if (b < 0xf0) runStatus = b; } // else running status
         const type = status & 0xf0, ch = status & 0x0f;
         if (status === 0xff) {
           const mt = d[p++]; const ml = vlq(); const mstart = p; p += ml;
-          if (mt === 0x51 && ml === 3) out.tempos.push({ tick, uspq: d[mstart] << 16 | d[mstart + 1] << 8 | d[mstart + 2] });
-          else if (mt === 0x58 && ml >= 2) out.timeSigs.push({ tick, num: d[mstart], den: Math.pow(2, d[mstart + 1]) });
+          if (mt === 0x51 && ml === 3) {
+            const uspq = d[mstart] << 16 | d[mstart + 1] << 8 | d[mstart + 2];
+            if (uspq >= 10000) out.tempos.push({ tick, uspq }); // ignore broken tempos (over 6000 BPM)
+          } else if (mt === 0x58 && ml >= 2) {
+            const num = d[mstart], dp = d[mstart + 1];
+            if (num >= 1 && dp <= 6) out.timeSigs.push({ tick, num, den: Math.pow(2, dp) }); // ignore broken time signatures
+          }
           else if (mt === 0x06) out.markers.push({ tick, text: decodeText(d.subarray(mstart, mstart + ml)) });
           else if (mt === 0x03) out.trackNames.push({ track: t, text: decodeText(d.subarray(mstart, mstart + ml)) });
-          status = 0;
+          status = runStatus; // some writers keep running status across meta events
         } else if (status === 0xf0 || status === 0xf7) {
-          const sl = vlq(); p += sl; status = 0;
+          const sl = vlq(); p += sl; status = runStatus;
         } else if (type === 0x90) {
           const key = d[p++], vel = d[p++];
           if (vel > 0) out.notes.push({ tick, ch, key, vel, track: t });

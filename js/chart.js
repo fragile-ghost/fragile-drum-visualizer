@@ -57,11 +57,15 @@
         const s = sigs[si];
         const len = s.num * src.division * 4 / s.den;
         rawBars.push({ tick, num: s.num, den: s.den });
-        tick += len;
+        // A time signature change that lands inside this bar starts a new bar where it is.
+        const nx = sigs[si + 1];
+        tick = nx && nx.tick > tick && nx.tick < tick + len ? nx.tick : tick + len;
       }
-      // Attach MIDI markers to the bar they fall in.
+      // Attach MIDI markers to the bar they fall in (markers after the last bar are dropped).
+      const lastBar = rawBars[rawBars.length - 1];
+      const chartEndTick = lastBar ? lastBar.tick + lastBar.num * src.division * 4 / lastBar.den : 0;
       for (const mk of src.markers || []) {
-        if (!mk.text) continue;
+        if (!mk.text || mk.tick >= chartEndTick) continue;
         let bi = 0;
         while (bi + 1 < rawBars.length && rawBars[bi + 1].tick <= mk.tick) bi++;
         if (rawBars[bi] && !rawBars[bi].section) rawBars[bi].section = mk.text;
@@ -94,7 +98,7 @@
     const chart = {
       title: src.title || 'Untitled',
       format: src.format || 'MIDI',
-      raw, notes: [], bars, beats, sections, duration, unmapped: 0, moved: 0, optional: 0,
+      raw, notes: [], bars, beats, sections, duration, unmapped: 0, moved: 0, optional: 0, division: src.division,
       startBpm: tm.bpmAtTick(0),
       bpmAt(t) { return barAt(bars, t).bpm; },
       barAt(t) { return barAt(bars, t); },
@@ -122,19 +126,48 @@
       notes.push(nn);
     }
     let optional = 0;
-    if (!kit.doublePedal) {
-      const gap = (kit.kickGapMs || 0) / 1000;
-      let lastKept = -1e9;
-      for (const n of notes) {
-        if (n.lane !== 'kick') continue;
-        if (n.t - lastKept < gap) { n.optional = true; optional++; }
-        else lastKept = n.t;
-      }
-    }
+    if (!kit.doublePedal) optional = markOptionalKicks(chart, notes.filter(n => n.lane === 'kick'), (kit.kickGapMs || 0) / 1000);
     chart.notes = notes;
     chart.unmapped = unmapped; chart.moved = moved; chart.optional = optional;
     chart.lanesUsed = Array.from(new Set(notes.map(n => n.lane)));
     return chart;
+  }
+
+  // On a single pedal, kicks closer together than `gap` can't all be played. In each run of fast kicks,
+  // keep the ones on the strongest beats (downbeat, then beats, 8ths, 16ths...) and mark the rest optional.
+  function markOptionalKicks(chart, kicks, gap) {
+    if (!(gap > 0) || kicks.length < 2) return 0;
+    const bars = chart.bars, div = chart.division || 480;
+    const strength = (n) => {
+      if (n.tick == null || !bars.length) return 0;
+      let lo = 0, hi = bars.length - 1;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].tick <= n.tick) lo = m; else hi = m - 1; }
+      const pos = n.tick - bars[lo].tick;
+      if (pos === 0) return 5;
+      let unit = div * 4 / bars[lo].den;
+      for (let s = 4; s >= 1; s--, unit /= 2) if (Math.abs(pos / unit - Math.round(pos / unit)) < 1e-6) return s;
+      return 0;
+    };
+    let optional = 0;
+    for (let i = 0; i < kicks.length;) {
+      let j = i + 1;
+      while (j < kicks.length && kicks[j].t - kicks[j - 1].t < gap) j++;
+      if (j - i > 1) {
+        const run = kicks.slice(i, j);
+        const order = run.map((n, k) => ({ n, k, s: strength(n) + (n.accent ? 0.5 : 0) })).sort((a, b) => b.s - a.s || a.k - b.k);
+        const kept = []; // kept times, sorted
+        for (const o of order) {
+          const t = o.n.t;
+          let lo = 0, hi = kept.length;
+          while (lo < hi) { const m = (lo + hi) >> 1; if (kept[m] < t) lo = m + 1; else hi = m; }
+          const clear = (lo === 0 || t - kept[lo - 1] >= gap - 1e-9) && (lo === kept.length || kept[lo] - t >= gap - 1e-9);
+          if (clear) kept.splice(lo, 0, t);
+          else { o.n.optional = true; optional++; }
+        }
+      }
+      i = j;
+    }
+    return optional;
   }
 
   function barAt(bars, t) {
@@ -150,13 +183,34 @@
     return Array.from(counts, ([ch, count]) => ({ ch, count })).sort((a, b) => a.ch - b.ch);
   }
 
+  // With no channel 10, guess which channel holds the drums: a track named like a drum part wins;
+  // otherwise drums hit several sounds at once (kick + hat) far more often than other parts.
+  function likeliestDrumChannel(midi, chans) {
+    const drumName = /drum|perc|kit|batter|schlag/i;
+    let best = null, bestScore = -1;
+    for (const { ch } of chans) {
+      const notes = midi.notes.filter(n => n.ch === ch);
+      const tracks = new Set(notes.map(n => n.track));
+      const named = midi.trackNames.some(tn => tracks.has(tn.track) && drumName.test(tn.text));
+      let together = 0;
+      for (let i = 0; i < notes.length; i++) {
+        if ((i > 0 && notes[i - 1].tick === notes[i].tick) || (i + 1 < notes.length && notes[i + 1].tick === notes[i].tick)) together++;
+      }
+      const keys = new Set(notes.map(n => n.key));
+      const kitLike = (keys.has(35) || keys.has(36)) && (keys.has(38) || keys.has(40)) ? 1 : 0;
+      const score = (named ? 1000 : 0) + 100 * together / notes.length + 10 * kitLike;
+      if (score > bestScore) { bestScore = score; best = ch; }
+    }
+    return best;
+  }
+
   function fromMidiBytes(bytes, title, channel) {
     const midi = window.PocketMidi.readMidi(bytes);
     const chans = channelsIn(midi);
     if (!chans.length) throw new Error('This MIDI file has no notes.');
     let ch = channel;
     if (ch == null || !chans.some(c => c.ch === ch)) {
-      ch = chans.some(c => c.ch === 9) ? 9 : chans.slice().sort((a, b) => b.count - a.count)[0].ch;
+      ch = chans.some(c => c.ch === 9) ? 9 : likeliestDrumChannel(midi, chans);
     }
     const chart = buildChart({
       title, format: 'MIDI', division: midi.division, tempos: midi.tempos, timeSigs: midi.timeSigs, markers: midi.markers,
@@ -170,15 +224,23 @@
     const at = window.alphaTab;
     if (!at) throw new Error('The Guitar Pro reader did not load.');
     const settings = new at.Settings();
-    const score = at.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes), settings);
+    let score;
+    try { score = at.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes), settings); }
+    catch (e) { throw new Error("it isn't a Guitar Pro or MusicXML file, or it is damaged."); }
     const drumTracks = score.tracks.filter(t => t.staves.some(s => s.isPercussion) || t.playbackInfo.primaryChannel === 9);
     if (!drumTracks.length) throw new Error('No drum track found in this file.');
     const track = drumTracks.find(t => t.index === trackIndex) || drumTracks[0];
 
+    // Percussion tracks all play on channel 10, so move every other track to a spare channel
+    // while generating; then the chosen track's notes are the only ones left on its channels.
+    const spare = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15].filter(c => c !== track.playbackInfo.primaryChannel && c !== track.playbackInfo.secondaryChannel).pop();
+    const saved = score.tracks.map(t => [t.playbackInfo.primaryChannel, t.playbackInfo.secondaryChannel]);
+    for (const t of score.tracks) if (t !== track) { t.playbackInfo.primaryChannel = spare; t.playbackInfo.secondaryChannel = spare; }
     const mf = new at.midi.MidiFile();
     const handler = new at.midi.AlphaSynthMidiFileHandler(mf, true);
     const gen = new at.midi.MidiFileGenerator(score, settings, handler);
-    gen.generate();
+    try { gen.generate(); }
+    finally { score.tracks.forEach((t, i) => { t.playbackInfo.primaryChannel = saved[i][0]; t.playbackInfo.secondaryChannel = saved[i][1]; }); }
     const midi = window.PocketMidi.readMidi(mf.toBinary());
     const shift = handler.tickShift || 0;
     const chans = new Set([track.playbackInfo.primaryChannel, track.playbackInfo.secondaryChannel]);

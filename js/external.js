@@ -63,6 +63,9 @@
       this._hold = 0;
       this._drifts = [];
       this._lastCt = -1;
+      this._lead = 0.05;    // seconds a seek or start lags; learned as it plays
+      this._check = false;
+      this._muted = false;
     }
 
     async load(videoId) {
@@ -112,14 +115,21 @@
     _reset() { this._drifts = []; this._lastCt = -1; }
 
     // Start the video now (call from a click or key press so the browser allows sound).
+    // During a count-in the song isn't due yet: cue it up silently inside the click so it is
+    // buffered and allowed to play, and sync() starts it just ahead of its first beat.
     start(want, rate) {
-      if (!this.ready || want < 0) return;
+      if (!this.ready) return;
       const p = this.player;
       p.setPlaybackRate(this.snapRate(rate));
-      p.seekTo(want, true); p.playVideo();
       this._hold = performance.now() + SEEK_GAP; this._reset();
+      if (want < 0) {
+        p.mute(); p.seekTo(0, true); p.pauseVideo(); this._muted = true; this._hold = 0;
+        return;
+      }
+      p.seekTo(want + this._lead * rate, true); p.playVideo(); this._check = true;
     }
     stop() { if (this.ready) { const s = this.player.getPlayerState(); if (s === 1 || s === 3) this.player.pauseVideo(); } this._reset(); }
+    _unmute() { if (this._muted) { this._muted = false; this.setVolume(this.volume); } }
 
     // Call every animation frame. Keeps the video on the chart's clock.
     sync(engine) {
@@ -129,17 +139,19 @@
       if (!engine.playing) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
       const want = engine.chartTimeAtCtx(engine.ctx.currentTime) + engine.opts.songOffset;
       const dur = p.getDuration() || Infinity;
-      if (want < 0 || want >= dur) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
       const rate = this.snapRate(engine.currentRate());
+      // Start a little early, by the time a start usually takes, so the video is on time when the song begins.
+      if (want < -this._lead * rate || want >= dur) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
       if (p.getPlaybackRate() !== rate) p.setPlaybackRate(rate);
       const now = performance.now();
       if (state !== 1 && state !== 3) {
         if (now < this._hold) return;
-        p.seekTo(want, true); p.playVideo();
-        this._hold = now + SEEK_GAP; this._reset();
+        p.seekTo(Math.max(0, want + this._lead * rate), true); p.playVideo(); this._unmute();
+        this._hold = now + SEEK_GAP; this._reset(); this._check = true;
         return;
       }
-      if (state === 3) return;   // buffering: wait for it
+      if (state === 3 || now < this._hold) return;   // buffering, or a seek still settling: wait
+      this._unmute();
       // The API reports the video's time in steps, so only measure drift when a fresh value arrives.
       const ct = p.getCurrentTime();
       if (ct !== this._lastCt) {
@@ -147,13 +159,18 @@
         this._drifts.push(ct - want);
         if (this._drifts.length > 3) this._drifts.shift();
       }
-      if (now < this._hold || !this._drifts.length) return;
+      if (!this._drifts.length) return;
       const last = this._drifts[this._drifts.length - 1];
       const med = this._drifts.slice().sort((a, b) => a - b)[this._drifts.length >> 1];
+      if (this._check && this._drifts.length === 3) {
+        // Learn how late a seek lands, so the next one aims that far ahead.
+        this._check = false;
+        if (Math.abs(med) < 1) this._lead = Math.max(0, Math.min(1, this._lead - med / rate));
+      }
       // A big jump (loop wrap, seek) fixes at once; small drift needs three readings in agreement.
       if (Math.abs(last) > 1 || (this._drifts.length === 3 && Math.abs(med) > DRIFT)) {
-        p.seekTo(want + 0.05 * rate, true);
-        this._hold = now + SEEK_GAP; this._reset();
+        p.seekTo(Math.max(0, want + this._lead * rate), true);
+        this._hold = now + SEEK_GAP; this._reset(); this._check = true;
       }
     }
   }
