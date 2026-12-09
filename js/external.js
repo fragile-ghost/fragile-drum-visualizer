@@ -231,8 +231,10 @@
     if (code === 100) return 'That video was removed or is private (YouTube error 100). Try another upload of the song.';
     if (code === 101 || code === 150) return `The video's owner doesn't allow it to play outside YouTube (error ${code}). Most official music videos block this. Search YouTube for another upload of the song (a lyric video, a live version or an "audio" upload often works), or switch to External player and play it in a YouTube tab.`;
     if (code === 152 || code === 153) return `YouTube refused to play here (error ${code}). Open Pocket with start.bat, not by double-clicking index.html.`;
-    if (code === 'network') return "Couldn't reach YouTube. Check your internet connection, then press Load again.";
-    if (code === 'timeout') return "The YouTube player didn't load. An ad or tracker blocker may be stopping it: allow youtube.com for this page, or open Pocket with start.bat, then press Load again.";
+    const brave = !!(window.navigator && window.navigator.brave);
+    const shields = 'Brave Shields may be blocking it: click the lion icon in the address bar, turn Shields off for this page, then press Load again.';
+    if (code === 'network') return brave ? `Couldn't load YouTube's player. ${shields}` : "Couldn't reach YouTube. Check your internet connection, then press Load again.";
+    if (code === 'timeout') return brave ? `The YouTube player didn't load. ${shields}` : "The YouTube player didn't load. An ad or tracker blocker may be stopping it: allow youtube.com for this page, or open Pocket with start.bat, then press Load again.";
     return `YouTube couldn't play this video (error ${code}). Try another upload of the song, or use External player.`;
   }
 

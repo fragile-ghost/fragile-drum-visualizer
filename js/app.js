@@ -74,15 +74,25 @@
     });
     $('loopA').max = $('loopB').max = chart.bars.length;
     // Where you left this chart last time: loop range, song source, playhead.
-    const rec = sources[chart.title] || {};
     const nb = chart.bars.length;
-    const la = clamp(+rec.loopA || 0, 0, nb - 1), lb = clamp(rec.loopB != null ? +rec.loopB : Math.min(3, nb - 1), la, nb - 1);
-    setLoop(la, lb, false, false, true);
-    applySource();
-    if (rec.pos > 0 && rec.pos < chart.duration - 0.05) engine.pausedAt = chart.barAt(rec.pos).t;
-    if (rec.loop && !isExt()) setLoop(la, lb, true, false, true);
+    try {
+      const rec = sources[chart.title] || {};
+      const la = clamp(+rec.loopA || 0, 0, nb - 1), lb = clamp(rec.loopB != null ? +rec.loopB || 0 : Math.min(3, nb - 1), la, nb - 1);
+      setLoop(la, lb, false, false, true);
+      applySource();
+      if (rec.pos > 0 && rec.pos < chart.duration - 0.05) engine.pausedAt = chart.barAt(rec.pos).t;
+      if (rec.loop && !isExt()) setLoop(la, lb, true, false, true);
+    } catch (e) {
+      // Saved setup for this chart is unusable: start this chart fresh rather than stop.
+      console.error('Pocket: could not restore the saved setup for this chart', e);
+      delete sources[chart.title]; saveSrc();
+      engine.pausedAt = 0;
+      setLoop(0, Math.min(3, nb - 1), false, false, true);
+      try { applySource(); } catch (e2) { console.error(e2); }
+      warnOnce('restore', "Couldn't restore your saved setup for this chart, so it starts fresh.");
+    }
     updateBpm();
-    songForChart(chart.title);
+    songForChart(chart.title).catch((e) => console.error('Pocket: song restore failed', e));
     if (wasPlaying) togglePlay();
   }
 
@@ -95,10 +105,16 @@
 
   // Bring back the chart that was open before the page was refreshed, or keep the demo.
   async function restoreLast() {
-    const rec = await Store.get('chart');
-    if (rec && rec.name && rec.bytes) {
-      st.file = { name: rec.name, bytes: new Uint8Array(rec.bytes) };
-      await parseChart(rec.selected == null ? null : rec.selected, true);
+    try {
+      const rec = await Store.get('chart');
+      if (rec && rec.name && rec.bytes) {
+        st.file = { name: rec.name, bytes: new Uint8Array(rec.bytes) };
+        await parseChart(rec.selected == null ? null : rec.selected, true);
+      }
+    } catch (e) {
+      console.error('Pocket: could not reopen the last chart', e);
+      Store.del('chart');
+      warnOnce('reopen', "Couldn't reopen your last chart, so the demo is loaded. Open the chart again.");
     }
   }
   function loadDemo() {
@@ -660,14 +676,29 @@
 
   // ---------- frame loop ----------
   let lastRead = '';
+  // One frame. Each part is guarded, so a failure in one (say, the YouTube player) can't stop
+  // the notes from moving: the next frame is always requested first.
+  const frameErrs = new Set();
+  function guard(name, fn) {
+    try { fn(); } catch (e) {
+      if (!frameErrs.has(name)) {
+        frameErrs.add(name); console.error(`Pocket: ${name} failed`, e);
+        if (window.PocketShowError) window.PocketShowError(`${name}: ${e && e.message ? e.message : e}`);
+      }
+    }
+  }
   function frame() {
+    requestAnimationFrame(frame);
+    guard('frame', frameBody);
+  }
+  function frameBody() {
     const c = st.chart;
     let t = engine.now();
     if (c && engine.playing && t > c.duration + 0.3) {
       engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
     }
-    engine.syncSong(st.mode === 'file');
-    if (isYt()) yt.sync(engine);
+    guard('song sync', () => engine.syncSong(st.mode === 'file'));
+    if (isYt()) guard('YouTube sync', () => yt.sync(engine));
     hw.draw(c, t, { loop: st.loop, loopStart: engine.opts.loopStart, loopEnd: engine.opts.loopEnd, countIn: engine.countIn() });
     tl.draw(t, st);
     if (c) {
@@ -684,7 +715,6 @@
         updateBpm();
       }
     }
-    requestAnimationFrame(frame);
   }
 
   function fmtTime(s) { s = Math.max(0, s); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }
@@ -693,8 +723,8 @@
   function numOr(s, d, a, b) { const v = String(s).trim() === '' ? NaN : +s; return clamp(Number.isFinite(v) ? v : d, a, b); }
 
   bind();
-  setChart(Chart.makeDemo(), [], null);
-  setSpeed(S.speed, true);
+  try { setChart(Chart.makeDemo(), [], null); } catch (e) { console.error('Pocket: demo setup failed', e); }
+  try { setSpeed(S.speed, true); } catch (e) { console.error(e); }
   requestAnimationFrame(frame);
   restoreLast();
 

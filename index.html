@@ -6,6 +6,38 @@
   // YouTube refuses many videos (error 150) on a page at a bare IP address such as 127.0.0.1,
   // which is the address Python's server prints. The same page at "localhost" works, so go there.
   if (location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === '[::1]')) location.replace(location.href.replace(location.hostname, 'localhost'));
+
+  // If any of Pocket's own code fails, say so on screen (with the error text to pass on) instead of
+  // leaving a dead page, and offer to clear saved data in case that's what trips it.
+  (function () {
+    var shown = {};
+    function bar(msg) {
+      if (shown[msg]) return; shown[msg] = true;
+      var b = document.getElementById('errBar');
+      if (!b) {
+        if (!document.body) { document.addEventListener('DOMContentLoaded', function () { bar(msg); }); shown[msg] = false; return; }
+        b = document.createElement('div'); b.id = 'errBar'; b.className = 'err-bar'; b.setAttribute('role', 'alert');
+        b.innerHTML = '<div><b>Something in Pocket went wrong.</b> If it keeps happening, send this text along: <code></code></div>' +
+          '<div class="err-actions"><button type="button" class="btn small" data-act="fresh">Clear saved data and reload</button><button type="button" class="btn small" data-act="close">Dismiss</button></div>';
+        b.addEventListener('click', function (e) {
+          var act = e.target.getAttribute && e.target.getAttribute('data-act');
+          if (act === 'close') b.remove();
+          if (act === 'fresh') {
+            try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('pocket.') === 0) localStorage.removeItem(k); }); } catch (x) {}
+            try { var r = indexedDB.deleteDatabase('pocket'); r.onsuccess = r.onerror = r.onblocked = function () { location.reload(); }; } catch (x) { location.reload(); }
+          }
+        });
+        document.body.appendChild(b);
+      }
+      var c = b.querySelector('code'); c.textContent = (c.textContent ? c.textContent + ' | ' : '') + msg;
+    }
+    window.addEventListener('error', function (e) {
+      // Only our own files: errors inside YouTube's frame or scripts come through as a bare "Script error."
+      if (!e.filename || e.filename.indexOf(location.origin) !== 0 && e.filename.indexOf('file:') !== 0) return;
+      bar(e.message + ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')');
+    });
+    window.PocketShowError = bar;
+  })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket drum trainer</title>

@@ -6,7 +6,7 @@ A browser app for practicing drum parts. Open a drum chart, watch the notes trav
 
 Double-click `index.html`. It runs straight from the folder in Chrome, Edge or Firefox, with no install or build step. A built-in demo groove loads so there is something to play right away.
 
-To play along with YouTube videos, double-click `start.bat` instead. It serves the folder at http://localhost:8765 and opens your browser there, because YouTube usually refuses to play inside a page opened straight from a file. It uses Python if you have it, otherwise a small PowerShell server (`serve.ps1`). Close its window to stop it. Use the address it opens (http://localhost:8765). YouTube blocks most music videos on a page at a bare IP address such as http://127.0.0.1:8765, so Pocket switches that address to localhost by itself.
+To play along with YouTube videos, double-click `start.bat` instead. It serves the folder at http://localhost:8765 and opens your browser there, because YouTube usually refuses to play inside a page opened straight from a file. It uses Python (`serve.py`) if you have it, otherwise a small PowerShell server (`serve.ps1`). Both tell the browser not to cache, so after an update you never get a mix of old and new files. Close its window to stop it. Use the address it opens (http://localhost:8765). YouTube blocks most music videos on a page at a bare IP address such as http://127.0.0.1:8765, so Pocket switches that address to localhost by itself.
 
 Pocket remembers your session across a refresh: the last chart (and which drum part), each chart's song audio file (up to 50 MB), its YouTube link or external-player setup, the loop, the bar you were on, the speed, your kit and pad layout, and every other setting. Charts and songs are kept in the browser's IndexedDB, settings in localStorage. **Load demo** in the header goes back to the built-in groove.
 
@@ -60,7 +60,7 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 | `js/timeline.js` | Overview strip with sections, density, loop and playhead |
 | `js/store.js` | Keeps the last chart and each chart's song in IndexedDB across refreshes |
 | `js/external.js` | YouTube player sync (IFrame Player API) and time helpers for External player mode |
-| `start.bat`, `serve.ps1` | Serve the folder on localhost so YouTube embeds play |
+| `start.bat`, `serve.py`, `serve.ps1` | Serve the folder on localhost so YouTube embeds play |
 | `js/app.js` | UI wiring and saved settings |
 | `vendor/alphaTab.min.js` | alphaTab 1.9.0 (MPL-2.0), used only to read Guitar Pro and MusicXML files |
 
@@ -68,3 +68,7 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 
 - Connect an electronic kit over Web MIDI and score your timing against the chart.
 - Notation view under the highway.
+
+## If something goes wrong
+
+If Pocket's own code hits an error, a red bar at the bottom shows the error text (send that along when you report it) and offers **Clear saved data and reload**, in case saved settings are what trips it. A failure in one part, such as the YouTube player, no longer stops the notes from moving.
