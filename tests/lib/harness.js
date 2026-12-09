@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SCRIPTS = ['js/kit.js', 'js/midi.js', 'js/chart.js', 'js/audio.js', 'js/external.js'];
+const SCRIPTS = ['js/kit.js', 'js/midi.js', 'js/chart.js', 'js/audio.js', 'js/external.js', 'js/store.js'];
 
 // ---------- fake Web Audio ----------
 class FakeParam {

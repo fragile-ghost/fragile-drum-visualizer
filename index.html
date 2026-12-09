@@ -2,6 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+  // YouTube refuses many videos (error 150) on a page at a bare IP address such as 127.0.0.1,
+  // which is the address Python's server prints. The same page at "localhost" works, so go there.
+  if (location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === '[::1]')) location.replace(location.href.replace(location.hostname, 'localhost'));
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket drum trainer</title>
 <meta name="claude:search" content="Pocket is a drum practice app: open a MIDI or Guitar Pro drum chart and watch notes scroll down a perspective highway onto a drum kit row of hi-hat, snare, toms, cymbals and kick. It has slow-down, bar and section looping with a speed trainer, a metronome, count-in, and play-along with your own song audio file and an adjustable sync offset. It plays like a rhythm game note highway, tuned for practice.">
@@ -9,6 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ff5468'/%3E%3Ccircle cx='16' cy='13' r='4' fill='%23fff'/%3E%3C/svg%3E">
 </head>
 <body>
 <div class="app" id="app">
@@ -22,6 +28,7 @@
       <label class="btn primary" for="chartFile">Open chart</label>
       <input type="file" id="chartFile" accept=".mid,.midi,.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.musicxml,.xml,.mxl,.cap" hidden>
       <label class="btn" for="songFile">Add song audio</label>
+      <button class="btn" id="loadDemo" type="button">Load demo</button>
       <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden>
     </div>
   </header>
@@ -32,7 +39,12 @@
     <div class="arrange-tip" id="arrangeTip">Drag each pad to where that piece sits on your kit. Pads snap to the grid.</div>
     <div class="yt-box" id="ytBox" hidden>
       <div class="yt-bar"><span>YouTube</span><button class="btn small" id="ytHide" type="button" aria-label="Hide video">Hide</button></div>
-      <div class="yt-frame"><div id="ytMount"></div></div>
+      <div class="yt-frame"><div id="ytMount"></div>
+        <div class="yt-msg" id="ytMsg" role="alert" hidden>
+          <p id="ytMsgText"></p>
+          <div class="row"><button class="btn small" id="ytToExt" type="button">Use External player</button><button class="btn small" id="ytRetry" type="button">Try again</button></div>
+        </div>
+      </div>
     </div>
     <div class="arm-msg" id="armMsg" role="status" aria-live="assertive">
       <div class="big" id="armBig">Start the song, then tap on the first hit</div>
@@ -117,6 +129,7 @@
           </div>
           <label class="check"><input type="checkbox" id="ytShow" checked> Show the video</label>
           <p class="hint warn" id="ytFileHint">YouTube videos usually won't play when Pocket is opened straight from the folder. Close this tab and double-click <b>start.bat</b> instead.</p>
+          <p class="hint warn" id="ytErr" role="alert"></p>
           <p class="hint" id="ytRates"></p>
         </div>
         <div class="src-pane" id="paneExt">
@@ -217,6 +230,7 @@
 <script src="js/highway.js"></script>
 <script src="js/timeline.js"></script>
 <script src="js/external.js"></script>
+<script src="js/store.js"></script>
 <script src="js/app.js"></script>
 <script src="vendor/alphaTab.min.js" defer></script>
 </body>

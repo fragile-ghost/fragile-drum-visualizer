@@ -8,7 +8,7 @@ set URL=http://localhost:%PORT%/index.html
 py -3 --version >nul 2>&1
 if %errorlevel%==0 (
   start "" "%URL%"
-  echo Pocket is running at %URL%
+  echo Pocket is running at %URL% - use this address, not 127.0.0.1
   echo Close this window to stop it.
   py -3 -m http.server %PORT% --bind 127.0.0.1
   goto :eof
@@ -16,7 +16,7 @@ if %errorlevel%==0 (
 python --version >nul 2>&1
 if %errorlevel%==0 (
   start "" "%URL%"
-  echo Pocket is running at %URL%
+  echo Pocket is running at %URL% - use this address, not 127.0.0.1
   echo Close this window to stop it.
   python -m http.server %PORT% --bind 127.0.0.1
   goto :eof

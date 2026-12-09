@@ -26,7 +26,7 @@
 
   // ---------- YouTube ----------
   function parseYouTube(url) {
-    url = String(url || '').trim();
+    url = String(url || '').trim().replace(/&amp;/g, '&');
     if (/^[\w-]{11}$/.test(url)) return url;
     const m = url.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([\w-]{11})/i);
     return m ? m[1] : null;
@@ -47,6 +47,7 @@
     return apiPromise;
   }
 
+  const LOAD_TIMEOUT = 8000; // ms to wait for the YouTube player before saying it didn't load
   const DRIFT = 0.15;      // seconds of drift before we correct
   const SEEK_GAP = 1000;   // ms between corrective seeks
 
@@ -59,7 +60,9 @@
       this.rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
       this.volume = 90;
       this.onReady = null;  // callback(source)
-      this.onError = null;  // callback(message)
+      this.onError = null;  // callback(message, code): the video can't play
+      this.error = null;    // { code, message } while the current video can't play
+      this._watch = 0;
       this._hold = 0;
       this._drifts = [];
       this._lastCt = -1;
@@ -71,30 +74,74 @@
     async load(videoId) {
       this.videoId = videoId;
       this.ready = false;
-      const YT = await loadApi();
-      if (this.player) {
+      this.error = null;
+      this._started = false;
+      // If neither the API nor the player turns up, something (a blocker, no network) stopped it: say so.
+      clearTimeout(this._watch);
+      this._watch = setTimeout(() => { if (!this.ready && this.videoId === videoId && !this.error) this._fail('timeout'); }, LOAD_TIMEOUT);
+      let YT;
+      try { YT = await loadApi(); } catch (e) { this._fail('network'); return; }
+      if (this.videoId !== videoId) return;
+      if (this.player && this._playerReady) {
         this.player.cueVideoById(videoId);
         this.ready = true;
         this._afterReady();
         return;
       }
+      if (this.player) return;   // the first player is still starting; it opens this.videoId when ready
       const vars = { playsinline: 1, rel: 0, modestbranding: 1, controls: 1, disablekb: 1 };
       if (/^https?:/.test(location.protocol)) vars.origin = location.origin;
       this.player = new YT.Player(this.mount, {
         width: '100%', height: '100%', videoId, playerVars: vars,
         events: {
-          onReady: () => { this.ready = true; this._afterReady(); },
-          onError: (e) => { if (this.onError) this.onError(errorText(e.data)); },
+          onReady: () => {
+            this._playerReady = true;
+            const vd = this.player.getVideoData ? (this.player.getVideoData() || {}).video_id : null;
+            if (vd && vd !== this.videoId) this.player.cueVideoById(this.videoId);
+            this.ready = true; this._afterReady();
+          },
+          onError: (e) => this._fail(e.data),
+          onStateChange: (e) => this._probed(e.data),
         },
       });
     }
+    _fail(code) {
+      clearTimeout(this._watch);
+      this._probing = false; clearTimeout(this._probeT);
+      this.error = { code, message: errorText(code) };
+      if (this.onError) this.onError(this.error.message, code);
+    }
     _afterReady() {
+      clearTimeout(this._watch);
       try {
         const r = this.player.getAvailablePlaybackRates();
         if (r && r.length) this.rates = r.slice().sort((a, b) => a - b);
       } catch (e) { /* keep defaults */ }
       this.setVolume(this.volume);
       if (this.onReady) this.onReady(this);
+      this._probe();
+    }
+    // YouTube only reports a blocked video (owner disallows embedding) once it tries to play.
+    // So play it silently for a moment right after loading: a blocked video fails now, with a
+    // message, instead of sitting as a black box until you press play. It also buffers the start.
+    _probe() {
+      if (!this.ready || this.error || this._started) return;
+      const p = this.player;
+      this._probing = true;
+      try { p.mute(); p.playVideo(); } catch (e) { this._probing = false; }
+      clearTimeout(this._probeT);
+      this._probeT = setTimeout(() => this._endProbe(), 4000);
+    }
+    _probed(state) {
+      if (this._probing && state === 1) this._endProbe();
+    }
+    _endProbe() {
+      if (!this._probing) return;
+      this._probing = false;
+      clearTimeout(this._probeT);
+      if (this._started) return;   // you pressed play meanwhile: leave it to sync()
+      try { this.player.pauseVideo(); this.player.seekTo(0, true); } catch (e) { /* player gone */ }
+      if (!this._muted) this.setVolume(this.volume);
     }
     duration() { return this.ready ? (this.player.getDuration() || 0) : 0; }
     setVolume(v) {
@@ -119,6 +166,8 @@
     // buffered and allowed to play, and sync() starts it just ahead of its first beat.
     start(want, rate) {
       if (!this.ready) return;
+      this._started = true;
+      if (this._probing) { this._probing = false; clearTimeout(this._probeT); if (want >= 0) this.setVolume(this.volume); }
       const p = this.player;
       p.setPlaybackRate(this.snapRate(rate));
       this._hold = performance.now() + SEEK_GAP; this._reset();
@@ -128,15 +177,15 @@
       }
       p.seekTo(want + this._lead * rate, true); p.playVideo(); this._check = true;
     }
-    stop() { if (this.ready) { const s = this.player.getPlayerState(); if (s === 1 || s === 3) this.player.pauseVideo(); } this._reset(); }
+    stop() { this._started = false; if (this.ready) { const s = this.player.getPlayerState(); if (s === 1 || s === 3) this.player.pauseVideo(); } this._reset(); }
     _unmute() { if (this._muted) { this._muted = false; this.setVolume(this.volume); } }
 
     // Call every animation frame. Keeps the video on the chart's clock.
     sync(engine) {
-      if (!this.ready) return;
+      if (!this.ready || this.error) return;
       const p = this.player;
       const state = p.getPlayerState();   // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-      if (!engine.playing) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
+      if (!engine.playing) { this._started = false; if (this._probing) return; if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
       const want = engine.chartTimeAtCtx(engine.ctx.currentTime) + engine.opts.songOffset;
       const dur = p.getDuration() || Infinity;
       const rate = this.snapRate(engine.currentRate());
@@ -175,14 +224,17 @@
     }
   }
 
+  // What went wrong, and what to try, in words. Codes are the IFrame API's, plus our own.
   function errorText(code) {
-    if (code === 2) return "That doesn't look like a valid YouTube video.";
-    if (code === 5) return "This video can't play in an embedded player.";
-    if (code === 100) return 'That video was removed or is private.';
-    if (code === 101 || code === 150) return "The video's owner doesn't allow it to play outside YouTube. Try another upload of the song, or use External player.";
-    if (code === 152 || code === 153) return 'YouTube refused to play here. Open Pocket with start.bat instead of the HTML file.';
-    return `YouTube error ${code}.`;
+    if (code === 2) return "YouTube says that link isn't a valid video. Copy the link again from the video's page.";
+    if (code === 5) return "The video can't play in this browser's embedded player (YouTube error 5). Try another upload of the song, or use External player.";
+    if (code === 100) return 'That video was removed or is private (YouTube error 100). Try another upload of the song.';
+    if (code === 101 || code === 150) return `The video's owner doesn't allow it to play outside YouTube (error ${code}). Most official music videos block this. Search YouTube for another upload of the song (a lyric video, a live version or an "audio" upload often works), or switch to External player and play it in a YouTube tab.`;
+    if (code === 152 || code === 153) return `YouTube refused to play here (error ${code}). Open Pocket with start.bat, not by double-clicking index.html.`;
+    if (code === 'network') return "Couldn't reach YouTube. Check your internet connection, then press Load again.";
+    if (code === 'timeout') return "The YouTube player didn't load. An ad or tracker blocker may be stopping it: allow youtube.com for this page, or open Pocket with start.bat, then press Load again.";
+    return `YouTube couldn't play this video (error ${code}). Try another upload of the song, or use External player.`;
   }
 
-  window.PocketExternal = { parseTime, fmtTime, parseYouTube, YouTubeSource };
+  window.PocketExternal = { parseTime, fmtTime, parseYouTube, YouTubeSource, errorText };
 })();

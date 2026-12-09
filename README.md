@@ -6,7 +6,9 @@ A browser app for practicing drum parts. Open a drum chart, watch the notes trav
 
 Double-click `index.html`. It runs straight from the folder in Chrome, Edge or Firefox, with no install or build step. A built-in demo groove loads so there is something to play right away.
 
-To play along with YouTube videos, double-click `start.bat` instead. It serves the folder at http://localhost:8765 and opens your browser there, because YouTube usually refuses to play inside a page opened straight from a file. It uses Python if you have it, otherwise a small PowerShell server (`serve.ps1`). Close its window to stop it.
+To play along with YouTube videos, double-click `start.bat` instead. It serves the folder at http://localhost:8765 and opens your browser there, because YouTube usually refuses to play inside a page opened straight from a file. It uses Python if you have it, otherwise a small PowerShell server (`serve.ps1`). Close its window to stop it. Use the address it opens (http://localhost:8765). YouTube blocks most music videos on a page at a bare IP address such as http://127.0.0.1:8765, so Pocket switches that address to localhost by itself.
+
+Pocket remembers your session across a refresh: the last chart (and which drum part), each chart's song audio file (up to 50 MB), its YouTube link or external-player setup, the loop, the bar you were on, the speed, your kit and pad layout, and every other setting. Charts and songs are kept in the browser's IndexedDB, settings in localStorage. **Load demo** in the header goes back to the built-in groove.
 
 ## Charts it opens
 
@@ -27,7 +29,7 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 ## Playing along with a song
 
 - **Audio file**: load an MP3, WAV or similar and it plays in step with the chart. Slowing down keeps the song's pitch, and loops jump the song back too.
-- **YouTube video**: paste a link and press Load. The video sits in a small box on the stage (drag its corner to resize, or hide it), and Pocket starts, pauses, loops and slows it with the chart. YouTube only offers certain speeds (usually 25%, 50%, 75%, 100%, 125%, 150%), so the speed control snaps to those. Some uploads don't allow embedding; try another upload of the song if one refuses. Use `start.bat` for this mode.
+- **YouTube video**: paste a link and press Load. The video sits in a small box on the stage (drag its corner to resize, or hide it), and Pocket starts, pauses, loops and slows it with the chart. YouTube only offers certain speeds (usually 25%, 50%, 75%, 100%, 125%, 150%), so the speed control snaps to those. Pocket test-plays a video silently right after loading it, so if YouTube refuses it (many official music videos don't allow other sites to play them), a message in the video box says why and what to try: another upload of the song, or External player. Use `start.bat` for this mode.
 - **External player** (Spotify, Apple Music, a YouTube tab, a CD, anything): Pocket can't control another app, so you start the chart by tapping. Enter the song length and, if you like, where the first chart note falls in the song. If the length is more than 2 seconds off the chart's, Pocket warns you it may be a different edit. Press **Arm** (or T), start the song, and tap Space, Enter or the screen on the first hit. If you paused partway, arm again and Pocket tells you which bar to tap on and roughly where it is in the song. Tap latency (30 ms to start with) makes up for tapping a touch after you hear the hit. While it plays, nudge with `,` `.` or the − + buttons on the stage. Speed stays at 100%, and looping and seeking are off, because Pocket can't slow down or rewind the other app.
 
 **Why no direct Spotify control?** Spotify's Web Playback SDK only works with a Spotify Premium account, a developer app registered with Spotify, and a sign-in each time, so External player mode is the way to use Spotify.
@@ -56,6 +58,7 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 | `js/audio.js` | Playback clock, look-ahead scheduler, metronome, drum synth, song sync |
 | `js/highway.js` | Canvas drawing: kit map view with draggable pads, and the straight-lane highway |
 | `js/timeline.js` | Overview strip with sections, density, loop and playhead |
+| `js/store.js` | Keeps the last chart and each chart's song in IndexedDB across refreshes |
 | `js/external.js` | YouTube player sync (IFrame Player API) and time helpers for External player mode |
 | `start.bat`, `serve.ps1` | Serve the folder on localhost so YouTube embeds play |
 | `js/app.js` | UI wiring and saved settings |

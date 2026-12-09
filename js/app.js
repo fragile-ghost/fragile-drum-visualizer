@@ -22,6 +22,8 @@
   const SRCKEY = 'pocket.sources.v1';
   const sources = load(SRCKEY, {});
   const X = window.PocketExternal;
+  const Store = window.PocketStore;
+  const SONG_MAX = 50 * 1024 * 1024;   // songs bigger than this aren't kept across a refresh
   const KITKEY = 'pocket.kit.v1';
   const Kit = window.PocketKit;
   const K = load(KITKEY, Kit.defaultKit());
@@ -49,7 +51,7 @@
   }
 
   // ---------- chart loading ----------
-  function setChart(chart, sources, selected) {
+  function setChart(chart, parts, selected) {
     const wasPlaying = engine.playing;
     engine.pause();
     st.chart = chart; engine.chart = chart;
@@ -59,9 +61,9 @@
     // Drum part selector
     const sel = $('source');
     sel.innerHTML = '';
-    (sources || []).forEach(s => { const o = document.createElement('option'); o.value = s.value; o.textContent = s.label; sel.appendChild(o); });
-    if (sources && sources.length) sel.value = String(selected);
-    $('sourceWrap').hidden = !sources || sources.length < 2;
+    (parts || []).forEach(s => { const o = document.createElement('option'); o.value = s.value; o.textContent = s.label; sel.appendChild(o); });
+    if (parts && parts.length) sel.value = String(selected);
+    $('sourceWrap').hidden = !parts || parts.length < 2;
     // Sections
     const box = $('sections'); box.innerHTML = '';
     chart.sections.forEach((s, i) => {
@@ -71,11 +73,39 @@
       box.appendChild(b);
     });
     $('loopA').max = $('loopB').max = chart.bars.length;
-    setLoop(0, Math.min(3, chart.bars.length - 1), false);
-    // Per-chart song source and sync offset
+    // Where you left this chart last time: loop range, song source, playhead.
+    const rec = sources[chart.title] || {};
+    const nb = chart.bars.length;
+    const la = clamp(+rec.loopA || 0, 0, nb - 1), lb = clamp(rec.loopB != null ? +rec.loopB : Math.min(3, nb - 1), la, nb - 1);
+    setLoop(la, lb, false, false, true);
     applySource();
+    if (rec.pos > 0 && rec.pos < chart.duration - 0.05) engine.pausedAt = chart.barAt(rec.pos).t;
+    if (rec.loop && !isExt()) setLoop(la, lb, true, false, true);
     updateBpm();
+    songForChart(chart.title);
     if (wasPlaying) togglePlay();
+  }
+
+  // Remember where the playhead is, so a refresh comes back to the same bar.
+  function savePos() {
+    if (!st.chart) return;
+    srcCur().pos = Math.max(0, engine.playing ? engine.now() : engine.pausedAt);
+    saveSrc();
+  }
+
+  // Bring back the chart that was open before the page was refreshed, or keep the demo.
+  async function restoreLast() {
+    const rec = await Store.get('chart');
+    if (rec && rec.name && rec.bytes) {
+      st.file = { name: rec.name, bytes: new Uint8Array(rec.bytes) };
+      await parseChart(rec.selected == null ? null : rec.selected, true);
+    }
+  }
+  function loadDemo() {
+    st.file = null;
+    Store.del('chart');
+    setChart(Chart.makeDemo(), [], null);
+    toast('Demo groove loaded');
   }
 
   async function openChartFile(file) {
@@ -84,7 +114,7 @@
     parseChart(null);
   }
 
-  async function parseChart(selected) {
+  async function parseChart(selected, restoring) {
     const { name, bytes } = st.file;
     const base = name.replace(/\.[^.]+$/, '');
     const isMidi = /\.(mid|midi)$/i.test(name) || (bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64);
@@ -94,10 +124,12 @@
       else { await alphaTabReady(); r = Chart.fromScoreBytes(bytes, base, selected); }
       if (!r.chart.notes.length) throw new Error('No drum notes found in that part.');
       setChart(r.chart, r.sources, r.selected);
-      toast(`Loaded ${r.chart.title}`);
+      toast(restoring ? `Reopened ${r.chart.title}` : `Loaded ${r.chart.title}`);
+      // Keep the file so a refresh reopens it.
+      Store.put('chart', { name, bytes, selected: r.selected }).then((ok) => { if (!ok && !restoring) warnOnce('chart', "This browser won't keep the chart after a refresh (storage is off or full)."); });
     } catch (e) {
       console.error(e);
-      toast(`Couldn't open ${name}: ${e.message || e}`, true);
+      toast(`Couldn't ${restoring ? 'reopen' : 'open'} ${name}: ${e.message || e}`, true);
     }
   }
 
@@ -112,8 +144,9 @@
     });
   }
 
-  function openSongFile(file) {
-    if (st.mode !== 'file') setSourceMode('file');
+  // restoring: the file came back from storage after a refresh, so don't switch modes or store it again.
+  function openSongFile(file, restoring) {
+    if (!restoring && st.mode !== 'file') setSourceMode('file');
     if (st.songUrl) URL.revokeObjectURL(st.songUrl);
     const url = st.songUrl = URL.createObjectURL(file);
     engine.setSong(url);
@@ -121,8 +154,38 @@
     $('songName').textContent = file.name;
     updateNudge();
     engine.song.addEventListener('error', () => toast(`Your browser can't play ${file.name}. Try MP3 or WAV.`, true));
-    toast('Song loaded. Adjust the sync offset until the notes line up.');
+    st.songOwner = st.chart ? st.chart.title : null;
+    st.songAt = restoring ? -1e9 : performance.now();
+    st.songFile = file;
+    if (!restoring) { storeSong(file); toast('Song loaded. Adjust the sync offset until the notes line up.'); }
   }
+  function removeSong(forget) {
+    if (forget && st.songOwner) Store.del('song:' + st.songOwner);
+    engine.setSong(null);
+    if (st.songUrl) { URL.revokeObjectURL(st.songUrl); st.songUrl = null; }
+    st.songOwner = st.songFile = st.songName = null;
+    $('songName').textContent = 'No song audio loaded';
+    updateNudge();
+  }
+  // Each chart keeps its own song across refreshes.
+  function storeSong(file) {
+    const owner = st.songOwner; if (!owner) return;
+    if (file.size > SONG_MAX) { warnOnce('songsize', `${file.name} is over 50 MB, so it won't be kept after a refresh. Add it again next time.`); return; }
+    Store.put('song:' + owner, { name: file.name, type: file.type, blob: file }).then((ok) => {
+      if (!ok) warnOnce('song', "This browser won't keep the song after a refresh (storage is off or full).");
+    });
+  }
+  async function songForChart(title) {
+    if (st.songOwner === title) return;
+    // A song dropped together with the chart arrives first: it belongs to the new chart.
+    if (st.songFile && performance.now() - st.songAt < 5000) { Store.del('song:' + st.songOwner); st.songOwner = title; storeSong(st.songFile); return; }
+    const rec = await Store.get('song:' + title);
+    if (!st.chart || st.chart.title !== title || st.songOwner === title) return;
+    if (rec && rec.blob) openSongFile(new File([rec.blob], rec.name || 'song', { type: rec.type || rec.blob.type || '' }), true);
+    else if (engine.song) removeSong(false);
+  }
+  const warned = {};
+  function warnOnce(key, msg) { if (warned[key]) return; warned[key] = true; toast(msg, true); }
 
   function routeFile(file) {
     if (!file) return;
@@ -218,7 +281,8 @@
   const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
 
   // ---------- loop ----------
-  function setLoop(a, b, enable, fromSection) {
+  // quiet: don't store the change (used while restoring a chart).
+  function setLoop(a, b, enable, fromSection, quiet) {
     const c = st.chart; if (!c) return;
     a = clamp(a | 0, 0, c.bars.length - 1); b = clamp(b | 0, a, c.bars.length - 1);
     st.loopA = a; st.loopB = b;
@@ -242,12 +306,13 @@
       const t = engine.now();
       if (t < engine.opts.loopStart || t >= engine.opts.loopEnd || fromSection) engine.seek(engine.opts.loopStart);
     }
+    if (!quiet) { const r = srcCur(); r.loop = st.loop; r.loopA = a; r.loopB = b; saveSrc(); }
   }
 
   // ---------- transport ----------
   function togglePlay() {
     if (!st.chart) return;
-    if (engine.playing) engine.pause();
+    if (engine.playing) { engine.pause(); savePos(); }
     else if (isExt()) { if (st.armed) cancelArm(); else arm(); }
     else {
       let from = engine.pausedAt;
@@ -265,6 +330,7 @@
     // Jumping outside the loop means you want to be somewhere else: turn the loop off rather than play past its end.
     if (st.loop && (t < engine.opts.loopStart - 1e-6 || t >= engine.opts.loopEnd - 1e-6)) { setLoop(st.loopA, st.loopB, false); toast('Loop off'); }
     engine.seek(t);
+    savePos();
   }
   function syncPlayBtn() {
     const b = $('play');
@@ -427,20 +493,29 @@
       if (id && id !== yt.videoId) loadYt(srcCur().yt, false);
       $('ytFileHint').hidden = location.protocol !== 'file:';
     } else yt.stop();
+    showYtError(isYt() && yt.error ? yt.error.message : '');
     showYtBox();
     setOffset(st.chart ? offsets[offKey()] || 0 : 0, false);
     checkLength();
     syncPlayBtn();
   }
 
-  function showYtBox() { $('ytBox').hidden = !(isYt() && yt.videoId && S.ytShow); $('ytShow').checked = S.ytShow; }
+  // A problem with the video always shows, in the video box and under the link, until the next Load.
+  function showYtBox() { $('ytBox').hidden = !(isYt() && yt.videoId && (S.ytShow || yt.error)); $('ytShow').checked = S.ytShow; }
+  function showYtError(msg) {
+    $('ytErr').textContent = msg || '';
+    $('ytMsgText').textContent = msg || '';
+    $('ytMsg').hidden = !msg;
+    showYtBox();
+  }
   function loadYt(url, announce = true) {
     const id = X.parseYouTube(url);
     if (!id) { toast("That doesn't look like a YouTube link.", true); return; }
     srcCur().yt = url.trim(); saveSrc();
     if (engine.playing) { engine.pause(); syncPlayBtn(); }
     $('ytRates').textContent = 'Loading the video…';
-    yt.load(id).catch((e) => { $('ytRates').textContent = ''; toast(e.message || String(e), true); });
+    showYtError('');
+    yt.load(id).catch((e) => { $('ytRates').textContent = ''; showYtError(e.message || String(e)); });
     showYtBox(); updateNudge();
     if (announce && location.protocol === 'file:') toast('If the video won\'t play, open Pocket with start.bat.', true);
   }
@@ -449,7 +524,7 @@
     $('ytRates').textContent = `Speeds YouTube allows: ${yt.rates.filter(r => r >= 0.25 && r <= 1.5).map(r => Math.round(r * 100) + '%').join(', ')}. Pocket snaps to the nearest one.`;
     if (isYt()) setSpeed(S.speed, true);
   };
-  yt.onError = (msg) => { $('ytRates').textContent = ''; toast(msg, true); };
+  yt.onError = (msg) => { $('ytRates').textContent = ''; showYtError(msg); toast("This YouTube video can't play here. See the message in the video box.", true); };
 
   // Warn when the song you'll play is a different length from the chart (radio edit, live take...).
   function checkLength() {
@@ -528,7 +603,13 @@
     $('songOffset').addEventListener('change', (e) => setOffset(e.target.value));
     document.querySelectorAll('[data-off]').forEach(b => b.addEventListener('click', () => setOffset((+$('songOffset').value || 0) + +b.dataset.off)));
     document.querySelectorAll('[data-nudge]').forEach(b => b.addEventListener('click', (e) => nudge(+b.dataset.nudge * (e.shiftKey ? 5 : 1))));
-    $('songRemove').addEventListener('click', () => { engine.setSong(null); $('songName').textContent = 'No song audio loaded'; updateNudge(); });
+    $('songRemove').addEventListener('click', () => removeSong(true));
+    $('loadDemo').addEventListener('click', loadDemo);
+    $('ytToExt').addEventListener('click', () => setSourceMode('external'));
+    $('ytRetry').addEventListener('click', () => loadYt($('ytUrl').value || srcCur().yt || ''));
+    // Save the playhead when the page goes away (refresh, close, switch tabs).
+    window.addEventListener('pagehide', savePos);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') savePos(); });
 
     // Song source
     $('srcMode').addEventListener('change', (e) => setSourceMode(e.target.value));
@@ -615,6 +696,7 @@
   setChart(Chart.makeDemo(), [], null);
   setSpeed(S.speed, true);
   requestAnimationFrame(frame);
+  restoreLast();
 
-  window.Pocket = { engine, hw, st, yt, setChart, routeFile, setSourceMode, arm, tap };
+  window.Pocket = { engine, hw, st, yt, setChart, routeFile, setSourceMode, arm, tap, loadDemo, restoreLast };
 })();
