@@ -196,7 +196,7 @@
     const url = st.songUrl = URL.createObjectURL(file);
     engine.setSong(url);
     st.songName = file.name;
-    $('songName').textContent = file.name;
+    $('songName').textContent = file.name; setTimeout(renderSync, 0);
     updateNudge();
     engine.song.addEventListener('error', () => toast(`Your browser can't play ${file.name}. Try MP3 or WAV.`, true));
     st.songOwner = st.chart ? st.chart.title : null;
@@ -209,7 +209,7 @@
     engine.setSong(null);
     if (st.songUrl) { URL.revokeObjectURL(st.songUrl); st.songUrl = null; }
     st.songOwner = st.songFile = st.songName = null;
-    $('songName').textContent = 'No song audio loaded';
+    $('songName').textContent = 'No song audio loaded'; setTimeout(renderSync, 0);
     updateNudge();
   }
   // Each chart keeps its own song across refreshes.
@@ -357,7 +357,7 @@
   // ---------- transport ----------
   function togglePlay() {
     if (!st.chart) return;
-    if (engine.playing) { engine.pause(); savePos(); }
+    if (engine.playing) { engine.pause(); savePos(); if (st.guide) endGuide(); }
     else if (isExt()) { if (st.armed) cancelArm(); else arm(); }
     else {
       leadSync();
@@ -565,6 +565,7 @@
     setPoints(list.sort((x, y) => x.c - y.c));
   }
   function renderPoints() {
+    renderSync();
     const box = $('spList'); if (!box || !st.chart) return;
     const pts = pointsFor(), off = engine.opts.songOffset;
     box.innerHTML = '';
@@ -595,16 +596,20 @@
 
   // Quick setup: tap the first hit, then a downbeat about three quarters of the way through.
   function guideText(t) { const g = $('guideMsg'); g.textContent = t || ''; g.hidden = !t; }
+  // Sync to song, step 2: the song plays from the top with the chart quiet; one tap on the first drum hit
+  // pins bar 1 there. Then (step 3, optional) beat taps lock the beat while it plays on.
   function startGuide() {
     const c = st.chart; if (!c) return;
     stopAlign();
     setPoints([]);
     st.guide = 1;
-    const fb = c.barAt(firstNoteT()).i + 1;
+    // Keep the chart quiet so you only hear the song.
+    if (!st.quiet) { st.quiet = { drums: engine.opts.drums, metronome: engine.opts.metronome, countIn: engine.opts.countInBars }; }
+    engine.opts.drums = false; engine.opts.metronome = false; engine.opts.countInBars = 0;
     if (isExt()) {
       if (engine.playing) { engine.pause(); syncPlayBtn(); }
       engine.pausedAt = 0;
-      guideText(`Step 1 of 2: start the song and tap on its first drum hit (bar ${fb}).`);
+      guideText('Start the song in your player, and tap on the screen on its first drum hit.');
       arm();
       return;
     }
@@ -612,44 +617,89 @@
     if (engine.playing) engine.pause();
     engine.pausedAt = 0;
     togglePlay();
-    guideText(`Step 1 of 2: when you hear the first drum hit (bar ${fb}), press P or tap here.`);
+    guideText('Listen… and tap on the very first drum hit.');
   }
+  function unquiet() {
+    if (!st.quiet) return;
+    engine.opts.drums = st.quiet.drums; engine.opts.metronome = st.quiet.metronome; engine.opts.countInBars = st.quiet.countIn;
+    st.quiet = null;
+  }
+  function flashPad() { const t = $('tapPad'); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 90); }
   function guidePoint(e, c, sAbs) {
-    const ch = st.chart;
+    if (e) flashPad();
     if (st.guide === 1) {
       if (!addPoint(e, c != null ? c : firstNoteT(), sAbs)) return;
-      st.guide = 2;
-      const last = ch.notes.length ? ch.notes[ch.notes.length - 1].t : ch.duration;
-      st.guideBar = ch.barAt(firstNoteT() + (last - firstNoteT()) * 0.75).i;
-      guideText(`Step 2 of 2: the start is set. Keep playing; when the song reaches bar ${st.guideBar + 1}, press P on its first beat (the bar counter shows where you are). Esc to stop here.`);
-    } else if (st.guide === 2) {
-      // A tempo measured over a few bars is shaky: only take the tap near the bar asked for.
-      const sNow = songAtTap(e);
-      if (sNow != null) {
-        const near = ch.barAt(nearestDownbeat(engine.songWarp().toChart(sNow)) + 1e-6).i;
-        if (Math.abs(near - st.guideBar) > 4) {
-          toast(`That was around bar ${near + 1}. Wait for bar ${st.guideBar + 1}, then press P on its first beat.`, true);
-          return;
-        }
-      }
-      if (!addPoint(e)) return;
-      st.guide = 0;
-      guideText('');
-      toast($('spInfo').textContent || 'Sync points set.');
-    }
+      unquiet();
+      st.guide = 3; st.align = { taps: [] };
+      guideText('Synced ✓  Optional: keep tapping along on the beat for a few bars to lock it in (later in the song is better). Click this message when you\'re done.');
+      closeWiz();
+    } else if (st.guide === 3) beatTap(e);
   }
-  function endGuide() { st.guide = 0; guideText(''); }
+  // Step 3: taps on the beat. Each steady run of 8 locks the beat where you tapped, automatically.
+  function beatTap(e) {
+    if (!st.align) st.align = { taps: [] };
+    alignTap(e, true);
+    const r = st.align && st.align.res, fit = st.align && st.align.fit;
+    if (!r || !fit || st.align.taps.length < 8) return;
+    if (fit.sd > 0.035) { if (st.align.taps.length >= 16) { st.align.taps.length = 0; toast('Those taps were a bit uneven. Try again on a steady part.', true); } return; }
+    if (lockBeat(r)) {
+      const bar = st.chart.barAt(r.lock ? r.lock.c + 1e-6 : 0).i + 1;
+      toast(`Beat locked at bar ${bar} · song ${r.songBpm.toFixed(1)} BPM`);
+    }
+    st.align.taps.length = 0;
+  }
+  function endGuide() { if (st.guide === 3) st.align = null; st.guide = 0; guideText(''); unquiet(); renderSync(); }
   function onP(e) { if (st.guide) guidePoint(e); else addPoint(e); }
+
+  // ---------- Sync to song: the simple path (the panel's Advanced holds the details) ----------
+  function songReady() { return isExt() || (isYt() ? !!yt.ready && !yt.error : !!engine.song); }
+  function openWiz() {
+    if (!st.chart) return;
+    endGuide(); stopAlign();
+    $('syncWiz').hidden = false; $('wiz1').hidden = false; $('wiz2').hidden = true; $('syncActions').hidden = true;
+    markSrc();
+    document.body.classList.remove('panel-off');
+    $('syncWiz').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function closeWiz() { $('syncWiz').hidden = true; $('syncActions').hidden = false; renderSync(); }
+  function markSrc() { document.querySelectorAll('.wiz-choices .btn').forEach(b => b.classList.toggle('on', b.dataset.src === st.mode)); }
+  function wizNext() {
+    if (!songReady()) {
+      toast(isYt() ? (yt.error ? 'That video won\'t play here. Try another link, or Other player.' : 'Paste the YouTube link and press Load first.') : 'Choose the audio file first.', true);
+      return;
+    }
+    $('wiz1').hidden = true; $('wiz2').hidden = false;
+  }
+  function renderSync() {
+    const el = $('syncSum'); if (!el || !st.chart) return;
+    const pts = pointsFor(), w = engine.songWarp();
+    const what = isYt() ? (yt.ready ? 'YouTube video' : null) : isExt() ? 'your other player' : engine.song ? ($('songName').textContent || 'audio file') : null;
+    const ms = Math.round(engine.opts.songOffset * 1000);
+    if (!what) { el.textContent = 'No song yet. Play along with a recording: an audio file, a YouTube video, or any other player.'; }
+    else if (!pts.length && !(isExt() && X.parseTime($('extFirst').value) != null)) {
+      el.innerHTML = ''; el.append(`Song: ${what}. `, Object.assign(document.createElement('b'), { textContent: 'Not synced yet.' }));
+    } else {
+      let txt = `Synced to ${what}: drums start at ${X.fmtTime(Math.max(0, w.toSong(firstNoteT())), true).replace(/(\.\d)\d+$/, '$1')}`;
+      if (pts.length >= 2 && w.ratio) {
+        const pct = (1 / w.ratio - 1) * 100;
+        txt += Math.abs(pct) < 0.1 ? ', same tempo as the chart' : `, song is ${Math.abs(pct).toFixed(1)}% ${pct > 0 ? 'faster' : 'slower'} than the chart`;
+      }
+      el.textContent = txt + (ms ? ` (nudged ${ms > 0 ? '+' : ''}${ms} ms)` : '') + '.';
+    }
+    $('syncBtn').textContent = pts.length ? 'Redo sync' : 'Sync to song';
+    $('nudgeEarly').hidden = $('nudgeLate').hidden = !pts.length;
+    $('ytShowRow').hidden = !isYt();
+  }
 
   // ---------- tap the beat: measure the song's tempo and where its beat sits against the chart ----------
   function startAlign() {
-    endGuide();
+    if (st.guide) endGuide();
     st.align = { taps: [] };
     $('alignBox').hidden = false; $('alignApply').disabled = true; $('alignTempo').disabled = true;
     $('alignInfo').textContent = 'Play the song and tap B on every beat you hear. 8 taps or more.';
   }
   function stopAlign() { st.align = null; $('alignBox').hidden = true; }
-  function alignTap(e) {
+  function alignTap(e, quiet) {
     if (!st.align) startAlign();
     const s = songAtTap(e);
     if (s == null) { toast('Play the song first, then tap B along with its beats.', true); return; }
@@ -658,7 +708,8 @@
     T.push(s); if (T.length > 32) T.shift();
     const fit = fitBeats(T);
     const r = fit && tempoFromTaps(fit, st.chart, engine.songWarp());
-    st.align.res = r;
+    st.align.res = r; st.align.fit = fit;
+    if (quiet) return;
     if (T.length < 8 || !r) { $('alignInfo').textContent = `${T.length} taps so far…`; return; }
     const ms = Math.round(r.phase * 1000), sd = Math.round(fit.sd * 1000);
     $('alignInfo').textContent = `${T.length} taps · Song ${r.songBpm.toFixed(1)} BPM · chart ${Math.round(r.chartBpm * 10) / 10} · steady to ±${sd} ms. ` +
@@ -772,6 +823,7 @@
     if (announce && location.protocol === 'file:') toast('If the video won\'t play, open Pocket with start.bat.', true);
   }
   yt.onReady = () => {
+    setTimeout(renderSync, 0);
     yt.setVolume(Math.min(1, S.songVol) * 100);
     $('ytRates').textContent = `Speeds YouTube allows: ${yt.rates.filter(r => r >= 0.25 && r <= 1.5).map(r => Math.round(r * 100) + '%').join(', ')}. Pocket snaps to the nearest one.`;
     if (isYt()) setSpeed(S.speed, true);
@@ -871,7 +923,14 @@
     $('ytHide').addEventListener('click', () => { S.ytShow = false; persist(); showYtBox(); });
     $('extLen').addEventListener('change', (e) => { srcCur().len = e.target.value.trim(); saveSrc(); checkLength(); });
     $('extFirst').addEventListener('change', (e) => { srcCur().first = e.target.value.trim(); saveSrc(); checkLength(); rebuildWarp(); });
-    $('spGuide').addEventListener('click', startGuide);
+    $('syncBtn').addEventListener('click', openWiz);
+    $('wizCancel').addEventListener('click', closeWiz);
+    $('wizNext').addEventListener('click', wizNext);
+    $('wizBack').addEventListener('click', () => { $('wiz1').hidden = false; $('wiz2').hidden = true; });
+    $('wizStart').addEventListener('click', () => { startGuide(); });
+    document.querySelectorAll('.wiz-choices .btn').forEach(b => b.addEventListener('click', () => { setSourceMode(b.dataset.src); markSrc(); renderSync(); }));
+    $('nudgeEarly').addEventListener('click', () => { nudge(-10); renderSync(); });
+    $('nudgeLate').addEventListener('click', () => { nudge(10); renderSync(); });
     $('trimLead').addEventListener('change', (e) => {
       if (!st.chart) return;
       srcCur().keepLeadIn = !e.target.checked; saveSrc();
@@ -883,10 +942,13 @@
     $('spClear').addEventListener('click', () => { setPoints([]); endGuide(); toast('Sync points cleared'); });
     // While playing, a click or tap on the track pauses; paused, the big button plays.
     $('hw').addEventListener('pointerdown', (e) => {
-      if (!engine.playing || st.armed || hw.arranging || st.guide || st.align) return;
+      if (st.guide && engine.playing) { e.preventDefault(); guidePoint(e); return; }   // Sync to song: taps on the track
+      if (!engine.playing || st.armed || hw.arranging || st.align) return;
       e.preventDefault(); togglePlay();
     });
     $('bigPlay').addEventListener('click', () => togglePlay());
+    // The big tap target for Sync to song: pointerdown (not click) so a tap counts the moment it lands.
+    $('tapPad').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (st.guide && engine.playing) guidePoint(e); });
     // Settings panel: open by default on wide screens, closed on phones so the track shows.
     const setPanel = (on) => { document.body.classList.toggle('panel-off', !on); $('panelBtn').setAttribute('aria-expanded', String(on)); };
     setPanel(window.innerWidth > 760);
@@ -895,7 +957,7 @@
     const fitPanel = () => { const a = $('app').style; a.setProperty('--topH', $('app').querySelector('.top').offsetHeight + 'px'); a.setProperty('--footH', $('app').querySelector('.transport').offsetHeight + 'px'); };
     fitPanel(); window.addEventListener('resize', fitPanel);
     if (window.ResizeObserver) { const ro = new ResizeObserver(fitPanel); ro.observe($('app').querySelector('.top')); ro.observe($('app').querySelector('.transport')); }
-    $('guideMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); if (st.guide) guidePoint(e); });
+    $('guideMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); if (st.guide === 3) endGuide(); else if (st.guide) guidePoint(e); });
     $('alignBtn').addEventListener('click', () => (st.align ? stopAlign() : startAlign()));
     $('alignApply').addEventListener('click', applyAlign);
     $('alignStop').addEventListener('click', stopAlign);
@@ -924,8 +986,10 @@
       if (st.armed && (k === ' ' || k === 'Enter')) { e.preventDefault(); tap(e); return; }
       if (k === 'Escape' && st.armed) { cancelArm(); return; }
       if (k === 'Escape' && (st.guide || st.align)) { endGuide(); stopAlign(); return; }
+      if (st.guide && engine.playing && (k === ' ' || k === 'Enter') && st.guide === 1) { e.preventDefault(); guidePoint(e); return; }
+      if (st.guide === 3 && k === ' ') { endGuide(); }   // Space in step 3: done, and pause
       if (k === 'p' || k === 'P') { e.preventDefault(); onP(e); return; }
-      if (k === 'a' || k === 'A' || k === 'b' || k === 'B') { e.preventDefault(); alignTap(e); return; }
+      if (k === 'a' || k === 'A' || k === 'b' || k === 'B') { e.preventDefault(); if (st.guide === 3) beatTap(e); else alignTap(e); return; }
       if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); togglePlay(); }
       else if (isExt() && (k === 'Enter' && !tgt.closest('button, a') || k === 't' || k === 'T')) { e.preventDefault(); if (!engine.playing) arm(); }
       else if (e.code === 'Comma' || e.code === 'Period') { e.preventDefault(); nudge((e.code === 'Comma' ? -1 : 1) * (e.shiftKey ? 50 : 10)); }
@@ -976,6 +1040,8 @@
     });
     // Focus mode: while playing (or armed for an external player) the track has the whole window.
     const focus = engine.playing || st.armed;
+    const pad = !!(st.guide && engine.playing);
+    if ($('tapPad').hidden === pad) $('tapPad').hidden = !pad;
     if (focus !== st.focus) { st.focus = focus; document.body.classList.toggle('focus', focus); }
     if (c && focus) {
       const fb = c.barAt(Math.max(0, t));

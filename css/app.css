@@ -52,6 +52,8 @@ body.focus .big-play { display: none; }
 body.focus .focus-read { display: block; }
 .focus-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: rgba(255,84,104,.55); z-index: 3; pointer-events: none; display: none; }
 body.focus .focus-bar { display: block; }
+/* Paused: the video sits bottom-left, clear of the panel and transport. Playing: a small corner box. */
+body:not(.focus) .yt-box { right: auto; left: 12px; bottom: calc(var(--footH) + 12px); max-height: calc(100% - var(--topH) - var(--footH) - 24px); max-width: calc(100% - var(--panelW) - 24px); }
 body.focus .yt-box { width: 220px !important; height: 146px !important; opacity: .85; resize: none; }
 #hw { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 10px; background: rgba(27,23,32,.95); border: 1px solid var(--line); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; }
@@ -121,6 +123,19 @@ input.bad { border-color: var(--accent); }
 .err-bar > div:first-child { flex: 1; min-width: 240px; }
 .err-bar code { display: block; margin-top: 4px; color: var(--gold); font-size: 12px; overflow-wrap: anywhere; }
 .err-actions { display: flex; gap: 8px; }
+.sub-h { font: 600 14px/1 "Barlow Condensed", sans-serif; color: var(--mute); letter-spacing: .03em; text-transform: uppercase; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
+.sync-sum { margin: 0; font-size: 15px; }
+.sync-sum b { color: var(--gold); font-weight: 600; }
+.wiz { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px solid var(--gold); border-radius: 12px; background: rgba(255,216,77,.05); }
+.wiz[hidden], .wiz-step[hidden] { display: none; }
+.wiz-step { display: flex; flex-direction: column; gap: 9px; }
+.wiz-h { font: 600 18px/1.2 "Barlow Condensed", sans-serif; display: flex; align-items: center; gap: 8px; }
+.wiz-h b { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); color: #1a1405; font-size: 14px; }
+.wiz-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wiz-choices .btn { padding: 0 6px; font-size: 14px; white-space: normal; text-align: center; line-height: 1.1; }
+.wiz-choices .btn.on { border-color: var(--gold); color: var(--gold); background: rgba(255,216,77,.1); }
+.adv summary { cursor: pointer; font-weight: 600; color: var(--mute); min-height: 32px; display: flex; align-items: center; }
+.adv[open] { display: flex; flex-direction: column; gap: 9px; }
 .sync-map { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .sp-head { display: flex; justify-content: space-between; align-items: baseline; }
 .sp-head span { font-size: 13px; color: var(--mute); }
@@ -132,6 +147,11 @@ input.bad { border-color: var(--accent); }
 .align-box[hidden] { display: none; }
 .guide-msg { position: absolute; left: 50%; top: 54px; transform: translateX(-50%); max-width: min(560px, 90%); padding: 10px 16px; border-radius: 12px; border: 1px solid var(--gold); background: rgba(27,23,32,.95); color: var(--gold); font: 600 17px/1.3 "Barlow Condensed", sans-serif; text-align: center; cursor: pointer; z-index: 4; }
 .guide-msg[hidden] { display: none; }
+.tap-pad { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); z-index: 4; width: min(46vw, 46vh, 260px); aspect-ratio: 1; border-radius: 50%;
+  border: 3px solid var(--gold); background: rgba(255,216,77,.12); color: var(--gold); font: 700 30px/1 "Barlow Condensed", sans-serif; cursor: pointer; touch-action: manipulation; user-select: none; }
+.tap-pad[hidden] { display: none; }
+.tap-pad.flash { background: var(--gold); color: #1a1405; transition: none; }
+.tap-pad:not(.flash) { transition: background .18s, color .18s; }
 .nudge { position: absolute; left: 12px; bottom: 12px; display: none; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 10px; background: rgba(27,23,32,.9); border: 1px solid var(--line); font-size: 13px; color: var(--mute); z-index: 2; }
 .nudge.show { display: flex; }
 .nudge b { color: var(--ink); min-width: 58px; text-align: center; font-variant-numeric: tabular-nums; }

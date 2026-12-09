@@ -83,6 +83,7 @@
       </div>
     </div>
     <button class="guide-msg" id="guideMsg" type="button" hidden></button>
+    <button class="tap-pad" id="tapPad" type="button" hidden>Tap here</button>
     <div class="arm-msg" id="armMsg" role="status" aria-live="assertive">
       <div class="big" id="armBig">Start the song, then tap on the first hit</div>
       <div class="small" id="armSmall">Tap Space, Enter, or anywhere on this screen. Esc cancels.</div>
@@ -98,63 +99,29 @@
   </main>
 
   <aside class="panel" id="panel">
-    <section class="card">
-      <h2>Speed</h2>
-      <div class="speed-row">
-        <button class="btn icon" id="slower" aria-label="Slower">−</button>
-        <div class="speed-read"><span id="speedPct">100</span><small>%</small><div class="sub" id="bpmRead">96 BPM</div></div>
-        <button class="btn icon" id="faster" aria-label="Faster">+</button>
+    <section class="card sync-card">
+      <h2>Song &amp; sync</h2>
+      <p class="sync-sum" id="syncSum">No song yet. Play along with a recording: an audio file, a YouTube video, or any other player.</p>
+      <div class="row" id="syncActions">
+        <button class="btn primary" id="syncBtn" type="button">Sync to song</button>
+        <button class="btn small" id="nudgeEarly" type="button" title="Notes come 10 ms earlier against the song">Notes earlier</button>
+        <button class="btn small" id="nudgeLate" type="button" title="Notes come 10 ms later against the song">Notes later</button>
       </div>
-      <input type="range" id="speed" min="25" max="150" step="5" value="100" aria-label="Playback speed">
-      <label class="check"><input type="checkbox" id="trainer"> Speed up a little each loop</label>
-      <div class="row trainer-opts" id="trainerOpts">
-        <label>Add <input type="number" id="trainStep" min="1" max="25" value="5">%</label>
-        <label>up to <input type="number" id="trainMax" min="30" max="150" value="100">%</label>
-      </div>
-      <p class="hint warn" id="speedLock" hidden>Speed is fixed at 100% because Pocket can't change an external player's speed.</p>
-    </section>
-
-    <section class="card">
-      <h2>Loop</h2>
-      <label class="check"><input type="checkbox" id="loop"> Loop bars</label>
-      <div class="row">
-        <label>From <input type="number" id="loopA" min="1" value="1"></label>
-        <label>to <input type="number" id="loopB" min="1" value="4"></label>
-      </div>
-      <div class="chips" id="sections"></div>
-      <p class="hint">Drag across the timeline below to pick bars, or tap a section.</p>
-      <p class="hint warn" id="loopLock" hidden>Looping is off with an external player, because Pocket can't rewind it. Tap a section to choose where the next start begins.</p>
-    </section>
-
-    <section class="card">
-      <h2>Click and count-in</h2>
-      <label class="check"><input type="checkbox" id="metro" checked> Metronome</label>
-      <div class="row">
-        <label class="grow">Volume <input type="range" id="metroVol" min="0" max="1" step="0.05" value="0.6"></label>
-        <select id="metroSub" aria-label="Click subdivision">
-          <option value="1">Beats</option><option value="2">8ths</option><option value="4">16ths</option>
-        </select>
-      </div>
-      <div class="row">
-        <label>Count-in
-          <select id="countIn"><option value="0">Off</option><option value="1" selected>1 bar</option><option value="2">2 bars</option></select>
-        </label>
-        <label class="check"><input type="checkbox" id="countEach"> Every loop</label>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>Sound</h2>
-      <label class="check"><input type="checkbox" id="drums" checked> Play the chart's drums</label>
-      <label class="grow">Drum volume <input type="range" id="drumVol" min="0" max="1" step="0.05" value="0.7"></label>
-      <div class="song-box" id="songBox">
-        <label class="grow">Song source
+      <div class="wiz" id="syncWiz" hidden>
+        <div class="wiz-step" id="wiz1">
+          <div class="wiz-h"><b>1</b> Pick the song</div>
+          <div class="wiz-choices">
+            <button class="btn" type="button" data-src="file">Audio file</button>
+            <button class="btn" type="button" data-src="youtube">YouTube link</button>
+            <button class="btn" type="button" data-src="external">Other player</button>
+          </div>
+          <div hidden>        <label class="grow">Song source
           <select id="srcMode">
             <option value="file">Audio file</option>
             <option value="youtube">YouTube video</option>
             <option value="external">External player (Spotify or any app)</option>
           </select>
-        </label>
+        </label></div>
         <div class="src-pane" id="paneFile">
           <div class="song-name" id="songName">No song audio loaded</div>
           <div class="row"><label class="btn small" for="songFile">Choose audio file</label><button class="btn small" id="songRemove" type="button">Remove song</button></div>
@@ -164,7 +131,6 @@
             <input type="url" id="ytUrl" class="grow-input" placeholder="Paste a YouTube link" aria-label="YouTube link">
             <button class="btn small" id="ytLoad" type="button">Load</button>
           </div>
-          <label class="check"><input type="checkbox" id="ytShow" checked> Show the video</label>
           <p class="hint warn" id="ytFileHint">YouTube videos usually won't play when Pocket is opened straight from the folder. Close this tab and double-click <b>start.bat</b> instead.</p>
           <p class="hint warn" id="ytErr" role="alert"></p>
           <p class="hint" id="ytRates"></p>
@@ -184,7 +150,18 @@
           <button class="btn primary" id="arm" type="button">Arm: start on my tap</button>
           <p class="hint">Speed stays at 100% and looping is off here, because Pocket can't slow down or rewind another app.</p>
         </div>
-        <label class="grow" id="songVolRow">Song volume <input type="range" id="songVol" min="0" max="1.5" step="0.05" value="0.9"></label>
+          <div class="row"><button class="btn primary" id="wizNext" type="button">Next</button><button class="btn small" id="wizCancel" type="button">Cancel</button></div>
+        </div>
+        <div class="wiz-step" id="wiz2" hidden>
+          <div class="wiz-h"><b>2</b> Tap when the drums start</div>
+          <p class="hint">Press Start. The song plays from the top (the chart stays quiet). The moment you hear the first drum hit, tap the big button. That's it.</p>
+          <div class="row"><button class="btn primary" id="wizStart" type="button">Start</button><button class="btn small" id="wizBack" type="button">Back</button></div>
+        </div>
+      </div>
+      <label class="grow" id="songVolRow">Song volume <input type="range" id="songVol" min="0" max="1.5" step="0.05" value="0.9"></label>
+      <label class="check" id="ytShowRow"><input type="checkbox" id="ytShow" checked> Show the YouTube video</label>
+      <details class="adv" id="syncAdv">
+        <summary>Advanced</summary>
         <div class="offset">
           <span>Sync offset</span>
           <button class="btn small" data-off="-50">−50</button>
@@ -196,25 +173,66 @@
         <p class="hint">Milliseconds. Raise it if the song is late against the notes, lower it if the song is early. Press , or . while playing to nudge it (Shift for 50). It is saved per chart.</p>
         <div class="sync-map" id="syncMap">
           <div class="sp-head"><b>Sync points</b><span id="spCount">None yet</span></div>
-          <p class="hint">When the song starts somewhere else than the chart, or its tempo drifts from the chart's, pin bars to the song: press <b>P</b> on a bar's first beat while the song plays. Quick setup does it in two taps.</p>
+          <p class="hint">When the song starts somewhere else than the chart, or its tempo drifts from the chart's, pin bars to the song: press <b>P</b> on a bar's first beat while the song plays.</p>
           <div class="sp-list" id="spList"></div>
           <p class="hint" id="spInfo"></p>
           <div class="row">
-            <button class="btn small" id="spGuide" type="button">Quick setup (2 taps)</button>
             <button class="btn small" id="spAdd" type="button">Add point (P)</button>
             <button class="btn small" id="spClear" type="button">Clear</button>
           </div>
           <button class="btn small" id="alignBtn" type="button">Tap the beat (B)</button>
           <div class="align-box" id="alignBox" hidden>
             <p class="hint" id="alignInfo">Tap B on every beat you hear in the song. 8 taps or more.</p>
-            <div class="row"><button class="btn small primary" id="alignApply" type="button" disabled>Align beats</button><button class="btn small" id="alignTempo" type="button" disabled>Also match tempo</button><button class="btn small" id="alignStop" type="button">Stop</button></div>
+            <div class="row"><button class="btn small primary" id="alignApply" type="button" disabled>Align beats</button><button class="btn small" id="alignTempo" type="button" disabled>Lock the beat here</button><button class="btn small" id="alignStop" type="button">Stop</button></div>
           </div>
         </div>
-      </div>
+      </details>
     </section>
 
     <section class="card">
-      <h2>My kit</h2>
+      <h2>Practice</h2>
+      <div class="speed-row">
+        <button class="btn icon" id="slower" aria-label="Slower">−</button>
+        <div class="speed-read"><span id="speedPct">100</span><small>%</small><div class="sub" id="bpmRead">96 BPM</div></div>
+        <button class="btn icon" id="faster" aria-label="Faster">+</button>
+      </div>
+      <input type="range" id="speed" min="25" max="150" step="5" value="100" aria-label="Playback speed">
+      <label class="check"><input type="checkbox" id="trainer"> Speed up a little each loop</label>
+      <div class="row trainer-opts" id="trainerOpts">
+        <label>Add <input type="number" id="trainStep" min="1" max="25" value="5">%</label>
+        <label>up to <input type="number" id="trainMax" min="30" max="150" value="100">%</label>
+      </div>
+      <p class="hint warn" id="speedLock" hidden>Speed is fixed at 100% because Pocket can't change an external player's speed.</p>
+      <div class="sub-h">Loop</div>
+      <label class="check"><input type="checkbox" id="loop"> Loop bars</label>
+      <div class="row">
+        <label>From <input type="number" id="loopA" min="1" value="1"></label>
+        <label>to <input type="number" id="loopB" min="1" value="4"></label>
+      </div>
+      <div class="chips" id="sections"></div>
+      <p class="hint">Drag across the timeline below to pick bars, or tap a section.</p>
+      <p class="hint warn" id="loopLock" hidden>Looping is off with an external player, because Pocket can't rewind it. Tap a section to choose where the next start begins.</p>
+      <div class="sub-h">Click and count-in</div>
+      <label class="check"><input type="checkbox" id="metro" checked> Metronome</label>
+      <div class="row">
+        <label class="grow">Volume <input type="range" id="metroVol" min="0" max="1" step="0.05" value="0.6"></label>
+        <select id="metroSub" aria-label="Click subdivision">
+          <option value="1">Beats</option><option value="2">8ths</option><option value="4">16ths</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Count-in
+          <select id="countIn"><option value="0">Off</option><option value="1" selected>1 bar</option><option value="2">2 bars</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="countEach"> Every loop</label>
+      </div>
+      <div class="sub-h">Chart drums</div>
+      <label class="check"><input type="checkbox" id="drums" checked> Play the chart's drums</label>
+      <label class="grow">Drum volume <input type="range" id="drumVol" min="0" max="1" step="0.05" value="0.7"></label>
+    </section>
+
+    <section class="card">
+      <h2>Kit</h2>
       <label class="grow">Kit <select id="kitPreset"></select></label>
       <div class="pieces" id="pieces"></div>
       <label class="check"><input type="checkbox" id="doublePedal"> Double kick pedal</label>
@@ -231,7 +249,7 @@
     </section>
 
     <section class="card">
-      <h2>View</h2>
+      <h2>Display</h2>
       <label class="grow">Display
         <select id="viewMode"><option value="map">Kit map: notes fly to each piece</option><option value="lanes">Straight lanes</option></select>
       </label>
@@ -257,8 +275,7 @@
         <dt>M</dt><dd>Metronome</dd>
         <dt>, .</dt><dd>Nudge song sync 10 ms (Shift 50)</dd>
         <dt>T</dt><dd>External player: arm, then tap to start</dd>
-        <dt>P</dt><dd>Sync point: tap on a bar's first beat in the song</dd>
-        <dt>B</dt><dd>Tap the beat: measure the song's tempo and line up the beats</dd>
+        <dt>Click</dt><dd>On the track while playing: pause</dd>
       </dl>
     </section>
   </aside>

@@ -38,15 +38,17 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 
 Many MIDI exports start with empty bars (a count-in, or other instruments playing before the drums). Pocket skips them by default, so bar 1 is the first bar with a drum note, which is where a recording's drums line up; the chart info says how many were skipped. Untick **Skip empty bars at the start** (View card) for songs where you want those bars kept. Saved loops, positions and sync points move with the change.
 
-A recording rarely matches a chart file exactly: a music video may have an intro before bar 1, and a band never holds the chart's exact tempo. Under Sound, **Sync points** fix both:
+A recording rarely matches a chart file exactly: a music video may have an intro before bar 1, and a band never holds the chart's exact tempo. Press **Sync to song** (top of the settings panel):
 
-- **Quick setup (2 taps)** plays from the top. Press **P** (or tap the yellow prompt) on the first drum hit you hear: that pins the start. Keep playing, and press P again on the first beat of the bar it names, about three quarters through: that pins the tempo. Pocket then shows something like "The recording is 1.6% slower than the chart" and stretches the chart to match.
-- **Add point (P)** pins any bar's first beat while the song plays, for songs that speed up or slow down: each stretch between points gets its own tempo. ◀ ▶ move a point to the previous or next bar, ✕ deletes it.
-- **Tap the beat (B)**: tap B on every beat you hear (8 taps or more). Pocket shows the song's tempo next to the chart's (for example "Song 116.4 BPM · chart 117"), how steady your taps were, and how early or late the song's beat is. **Align beats** moves the sync so the beats line up, without changing the tempo (at most half a beat). **Also match tempo** pins the bars you tapped through to your taps, so the chart follows the song's tempo there.
-- **Song intro:** when the song starts before bar 1, ⏮ / Home go to the song's 0:00. Nothing plays until bar 1: the screen shows "Drums in 6.2 s", then counts the last bar 4 3 2 1 on the beat (with clicks if the metronome is on). Seeking the video back into the intro works the same way. The count-in setting still applies when you start at bar 1 or later.
-- The offset (and `,` `.`) still nudge everything by a few milliseconds on top.
+1. **Pick the song**: an audio file, a YouTube link, or another player (Spotify or any app).
+2. **Tap when the drums start**: press Start; the song plays from the top with the chart quiet. Tap the big **Tap here** button (or anywhere on the track) on the very first drum hit. That's it: you're synced.
+3. **Optional, lock the beat**: keep tapping along on the beat for a few bars. Every steady run of 8 taps locks the beat there, automatically. Later in the song works best. Click the message at the top when you're done.
 
-Sync points are kept per chart and per song source. With YouTube, the video is the clock while it plays: the chart follows it, so it never has to jump the video around to keep up (in Brave the chart stays within about 6 ms of the video). Dragging the video's own progress bar moves the chart with it.
+The panel then shows one line, such as "Synced to YouTube video: drums start at 0:05.9". **Notes earlier / Notes later** nudge by 10 ms, and **Redo sync** starts over. Everything else (the offset in ms, the list of sync points, the tap-the-beat tool) is under **Advanced**.
+
+While playing, the track fills the window. Click or tap it to pause, and the controls slide back in.
+
+When the song starts before bar 1, ⏮ / Home go to the song's 0:00. Nothing plays until bar 1: the screen shows "Drums in 6.2 s", then counts the last bar 4 3 2 1 on the beat. With YouTube, the video is the clock while it plays and the chart follows it (in Brave within about 6 ms). Sync is kept per chart and per song source.
 
 ## Kit map view
 
