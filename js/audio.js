@@ -342,6 +342,36 @@
       }
     }
 
+    // How chart time maps to song time: the app's sync map if set, else chart time + offset.
+    songWarp() {
+      if (this.warp) return this.warp;
+      const off = this.opts.songOffset;
+      return { toSong: (c) => c + off, toChart: (s) => s - off, slopeAt: () => 1, points: [], off };
+    }
+
+    // Steer the running chart toward chart time `target`, advancing at `rate` chart-seconds per second,
+    // for when something else is the clock (a YouTube video, an external player). Small errors are
+    // eased out by running up to 3% fast or slow; bigger ones (over `jump` seconds) move the chart at once.
+    // Returns true when it jumped.
+    follow(target, rate, jump = 0.08) {
+      if (!this.playing || !isFinite(target)) return false;
+      const ct = this.ctx.currentTime;
+      const last = this.anchors[this.anchors.length - 1];
+      if (last.ctx > ct) return false;                                  // a loop wrap is queued: let it happen
+      const cur = this.chartTimeAtCtx(ct);
+      if (last.countIn && cur < last.countIn.until) return false;      // leave the count-in alone
+      const e = cur - target;
+      if (Math.abs(e) > jump) {
+        if (Math.abs(e) > 0.5) { this._stopLive(); this.cursor = target; }   // a real move: start scheduling afresh
+        else this.cursor = Math.max(this.cursor, target);                   // a small step: don't play notes twice
+        this.anchors = [{ ctx: ct, chart: target, rate }];
+        return true;
+      }
+      const adj = Math.max(-0.03, Math.min(0.03, e));
+      this.anchors = [{ ctx: ct, chart: cur, rate: rate * (1 - adj) }];
+      return false;
+    }
+
     // ---------- song sync (call every animation frame) ----------
     syncSong(active = true) {
       const a = this.song;
@@ -349,10 +379,13 @@
       if (!active) { if (!a.paused) a.pause(); return; }
       if (!a.duration || isNaN(a.duration)) return;
       if (!this.playing) { if (!a.paused) a.pause(); return; }
-      const want = this.chartTimeAtCtx(this.ctx.currentTime) + this.opts.songOffset;
-      const rate = this.currentRate();
+      const w = this.songWarp();
+      const chart = this.chartTimeAtCtx(this.ctx.currentTime);
+      const want = w.toSong(chart);
+      // The song runs at the chart's speed times the warp's stretch (a recording a bit slower or faster than the chart).
+      const rate = this.currentRate() * w.slopeAt(chart);
       if (want < 0 || want >= a.duration) { if (!a.paused) a.pause(); return; }
-      if (a.playbackRate !== rate) a.playbackRate = rate;
+      if (Math.abs(a.playbackRate - rate) > 1e-4) a.playbackRate = rate;
       const nowMs = performance.now();
       if (a.paused) {
         if (nowMs < this._seekHold) return;
@@ -385,5 +418,45 @@
     for (let i = firstIndex(arr, from); i < arr.length && arr[i].t < to; i++) yield arr[i];
   }
 
-  window.PocketAudio = { Engine, rangeOf };
+  // Sync map: a piecewise-linear warp between chart time and song time, built from sync points
+  // [{ c: chart seconds, s: song seconds }], plus a fine offset (seconds) on top.
+  // No points: song = chart + offset. One point: a plain offset. Two or more: each stretch between points
+  // gets its own tempo ratio; before the first and after the last, the nearest stretch's ratio carries on.
+  function makeWarp(points, off = 0) {
+    const P = (points || []).filter(p => isFinite(p.c) && isFinite(p.s)).slice().sort((a, b) => a.c - b.c);
+    const n = P.length;
+    const k = [];
+    for (let i = 0; i + 1 < n; i++) k.push((P[i + 1].s - P[i].s) / (P[i + 1].c - P[i].c));
+    const seg = (x, key) => {   // index of the stretch that covers x (on the chart or song axis)
+      if (n < 3) return 0;
+      let i = 0;
+      while (i < n - 2 && x >= P[i + 1][key]) i++;
+      return i;
+    };
+    const base = (c) => {
+      if (!n) return c;
+      if (n === 1) return c + (P[0].s - P[0].c);
+      const i = seg(c, 'c'); return P[i].s + (c - P[i].c) * k[i];
+    };
+    const inv = (s) => {
+      if (!n) return s;
+      if (n === 1) return s - (P[0].s - P[0].c);
+      const i = seg(s, 's'); return P[i].c + (s - P[i].s) / k[i];
+    };
+    const slopeAt = (c) => (n < 2 ? 1 : k[seg(c, 'c')]);
+    return { toSong: (c) => base(c) + off, toChart: (s) => inv(s - off), slopeAt, base, points: P, off, ratio: n < 2 ? 1 : (P[n - 1].s - P[0].s) / (P[n - 1].c - P[0].c) };
+  }
+  // Points must run forward in both chart and song time, at a sane tempo ratio.
+  function warpOk(points) {
+    const P = points.slice().sort((a, b) => a.c - b.c);
+    for (let i = 0; i + 1 < P.length; i++) {
+      const dc = P[i + 1].c - P[i].c, ds = P[i + 1].s - P[i].s;
+      if (dc <= 0.05 || ds <= 0.05) return false;
+      const r = ds / dc;
+      if (r < 0.5 || r > 2) return false;
+    }
+    return true;
+  }
+
+  window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk };
 })();

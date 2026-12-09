@@ -48,7 +48,6 @@
   }
 
   const LOAD_TIMEOUT = 8000; // ms to wait for the YouTube player before saying it didn't load
-  const DRIFT = 0.15;      // seconds of drift before we correct
   const SEEK_GAP = 1000;   // ms between corrective seeks
 
   class YouTubeSource {
@@ -67,6 +66,8 @@
       this._drifts = [];
       this._lastCt = -1;
       this._lead = 0.05;    // seconds a seek or start lags; learned as it plays
+      this._raw = -1; this._rawAt = 0;
+      this._lastC = null;
       this._check = false;
       this._muted = false;
     }
@@ -180,47 +181,65 @@
     stop() { this._started = false; if (this.ready) { const s = this.player.getPlayerState(); if (s === 1 || s === 3) this.player.pauseVideo(); } this._reset(); }
     _unmute() { if (this._muted) { this._muted = false; this.setVolume(this.volume); } }
 
-    // Call every animation frame. Keeps the video on the chart's clock.
-    sync(engine) {
+    // The video's current time, smoothed: the API reports it in steps (about 17 a second here), so
+    // between reports it is carried forward with the playback rate. Null unless the video is playing.
+    videoTime() {
+      if (!this.ready || this.error) return null;
+      const p = this.player;
+      if (p.getPlayerState() !== 1) return null;
+      const now = performance.now(), raw = p.getCurrentTime();
+      if (raw !== this._raw) { this._raw = raw; this._rawAt = now; }
+      return this._raw + (now - this._rawAt) / 1000 * p.getPlaybackRate();
+    }
+
+    // Call every animation frame. While the video plays, the video is the clock: the chart follows it
+    // through the sync map (warp), so the video never has to seek to keep up (seeks stutter and land late).
+    // When the chart jumps by itself (play, seek, loop), the video is sent to the matching place.
+    sync(engine, warp) {
       if (!this.ready || this.error) return;
+      warp = warp || engine.songWarp();
       const p = this.player;
       const state = p.getPlayerState();   // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-      if (!engine.playing) { this._started = false; if (this._probing) return; if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
-      const want = engine.chartTimeAtCtx(engine.ctx.currentTime) + engine.opts.songOffset;
+      if (!engine.playing) { this._started = false; this._lastC = null; if (this._probing) return; if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
+      const now = performance.now(), ct = engine.ctx.currentTime;
+      const c = engine.chartTimeAtCtx(ct);
+      // Did the chart jump on its own since the last frame?
+      const jumped = this._lastC != null && Math.abs(c - (this._lastC + (ct - this._lastCtx) * this._lastR)) > 0.3;
+      this._lastC = c; this._lastCtx = ct; this._lastR = engine.currentRate();
+      const want = warp.toSong(c);
       const dur = p.getDuration() || Infinity;
-      const rate = this.snapRate(engine.currentRate());
+      const rate = this.snapRate(engine.rate);
       // Start a little early, by the time a start usually takes, so the video is on time when the song begins.
-      if (want < -this._lead * rate || want >= dur) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); return; }
+      if (want < -this._lead * rate || want >= dur) { if (state === 1 || state === 3) p.pauseVideo(); this._reset(); this._playing = false; return; }
       if (p.getPlaybackRate() !== rate) p.setPlaybackRate(rate);
-      const now = performance.now();
-      if (state !== 1 && state !== 3) {
-        if (now < this._hold) return;
+      const seek = () => {
         p.seekTo(Math.max(0, want + this._lead * rate), true); p.playVideo(); this._unmute();
-        this._hold = now + SEEK_GAP; this._reset(); this._check = true;
+        this._hold = now + SEEK_GAP; this._reset(); this._check = true; this.seeks = (this.seeks || 0) + 1;
+      };
+      if (jumped) { seek(); return; }
+      if (state !== 1 && state !== 3) { if (now >= this._hold) seek(); return; }
+      if (state === 3) {
+        // Buffering mid-song: hold the chart where it is until the video plays again.
+        if (this._playing && now >= this._hold) { engine.follow(c, 0, 1e9); this._lastR = 0; }
         return;
       }
-      if (state === 3 || now < this._hold) return;   // buffering, or a seek still settling: wait
       this._unmute();
-      // The API reports the video's time in steps, so only measure drift when a fresh value arrives.
-      const ct = p.getCurrentTime();
-      if (ct !== this._lastCt) {
-        this._lastCt = ct;
-        this._drifts.push(ct - want);
-        if (this._drifts.length > 3) this._drifts.shift();
+      const vt = this.videoTime();
+      if (vt == null) return;
+      if (now < this._hold) {
+        // Just started or seeked: measure how late it landed, to aim the next seek better, then take over.
+        if (this._check && now > this._hold - SEEK_GAP / 2) {
+          this._check = false;
+          const late = want - vt;
+          if (Math.abs(late) < 1) this._lead = Math.max(0, Math.min(1, this._lead + late / rate));
+        }
+        return;
       }
-      if (!this._drifts.length) return;
-      const last = this._drifts[this._drifts.length - 1];
-      const med = this._drifts.slice().sort((a, b) => a - b)[this._drifts.length >> 1];
-      if (this._check && this._drifts.length === 3) {
-        // Learn how late a seek lands, so the next one aims that far ahead.
-        this._check = false;
-        if (Math.abs(med) < 1) this._lead = Math.max(0, Math.min(1, this._lead - med / rate));
-      }
-      // A big jump (loop wrap, seek) fixes at once; small drift needs three readings in agreement.
-      if (Math.abs(last) > 1 || (this._drifts.length === 3 && Math.abs(med) > DRIFT)) {
-        p.seekTo(Math.max(0, want + this._lead * rate), true);
-        this._hold = now + SEEK_GAP; this._reset(); this._check = true;
-      }
+      this._playing = true;
+      const target = warp.toChart(vt);
+      // Very far apart and not because of the chart: someone scrubbed the video. The chart follows.
+      engine.follow(target, rate / warp.slopeAt(target));
+      this._lastC = engine.chartTimeAtCtx(ct); this._lastR = engine.currentRate();
     }
   }
 
@@ -238,5 +257,5 @@
     return `YouTube couldn't play this video (error ${code}). Try another upload of the song, or use External player.`;
   }
 
-  window.PocketExternal = { parseTime, fmtTime, parseYouTube, YouTubeSource, errorText };
+  window.PocketExternal = { parseTime, fmtTime, parseYouTube, YouTubeSource, errorText, makeWarp: window.PocketAudio && window.PocketAudio.makeWarp };
 })();

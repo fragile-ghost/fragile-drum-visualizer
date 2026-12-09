@@ -34,6 +34,17 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 
 **Why no direct Spotify control?** Spotify's Web Playback SDK only works with a Spotify Premium account, a developer app registered with Spotify, and a sign-in each time, so External player mode is the way to use Spotify.
 
+### Lining the song up with the chart
+
+A recording rarely matches a chart file exactly: a music video may have an intro before bar 1, and a band never holds the chart's exact tempo. Under Sound, **Sync points** fix both:
+
+- **Quick setup (2 taps)** plays from the top. Press **P** (or tap the yellow prompt) on the first drum hit you hear: that pins the start. Keep playing, and press P again on the first beat of the bar it names, about three quarters through: that pins the tempo. Pocket then shows something like "The recording is 1.6% slower than the chart" and stretches the chart to match.
+- **Add point (P)** pins any bar's first beat while the song plays, for songs that speed up or slow down: each stretch between points gets its own tempo. ◀ ▶ move a point to the previous or next bar, ✕ deletes it.
+- **Tap along to fine-tune (A)**: tap A on every beat you hear; after 8 taps Pocket shows how early or late the song is, and **Apply** corrects the offset.
+- The offset (and `,` `.`) still nudge everything by a few milliseconds on top.
+
+Sync points are kept per chart and per song source. With YouTube, the video is the clock while it plays: the chart follows it, so it never has to jump the video around to keep up (in Brave the chart stays within about 6 ms of the video). Dragging the video's own progress bar moves the chart with it.
+
 ## Kit map view
 
 By default the screen shows your kit as pads, and each note flies straight down its own coloured track into the piece you hit. A ring closes in on a pad just as its next note arrives. Press **Arrange pads** (top right of the stage) and drag each pad to where that piece sits on your real kit. Pads snap to a grid, and the layout is saved. **Reset pad positions** under View puts them back. The older straight-lane highway is still under View, Display.

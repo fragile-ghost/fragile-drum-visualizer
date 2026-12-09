@@ -23,6 +23,7 @@
   const sources = load(SRCKEY, {});
   const X = window.PocketExternal;
   const Store = window.PocketStore;
+  const { makeWarp, warpOk } = window.PocketAudio;
   const SONG_MAX = 50 * 1024 * 1024;   // songs bigger than this aren't kept across a refresh
   const KITKEY = 'pocket.kit.v1';
   const Kit = window.PocketKit;
@@ -336,7 +337,7 @@
       if (st.loop && (from < engine.opts.loopStart || from >= engine.opts.loopEnd)) from = engine.opts.loopStart;
       engine.play(from);
       // Start the video inside this click or key press, so the browser lets it play with sound.
-      if (isYt()) yt.start(engine.anchors[0].chart + engine.opts.songOffset, engine.rate);
+      if (isYt()) yt.start(engine.songWarp().toSong(engine.anchors[0].chart), engine.rate);
     }
     syncPlayBtn();
   }
@@ -367,8 +368,8 @@
   // ---------- external player: arm, then tap on the first hit ----------
   const firstNoteT = () => (st.chart && st.chart.notes.length ? st.chart.notes[0].t : 0);
   function firstSongT() { const v = X.parseTime($('extFirst').value); return v == null ? firstNoteT() : v; }
-  // Where chart time t falls in the external song.
-  const songTimeOf = (t) => t - firstNoteT() + firstSongT() + engine.opts.songOffset;
+  // Where chart time t falls in the song, through the sync map.
+  const songTimeOf = (t) => engine.songWarp().toSong(t);
 
   function arm() {
     const c = st.chart; if (!c || engine.playing) return;
@@ -409,8 +410,13 @@
     // You tap a touch after you hear the hit, and our own sound reaches you outLatency after scheduling.
     const heard = tapCtx - S.tapLat / 1000 - engine.outLatency();
     cancelArm();
-    engine.startAt(heard, a.target - engine.opts.songOffset);
+    // The song is at the tapped hit's place (by the sync map, before the fine offset). From here the
+    // song clock runs in real time and the chart follows it through the map, so tempo stretches apply too.
+    const w = engine.songWarp();
+    st.extClock = { ctx: heard, song: w.base(a.target) };
+    engine.startAt(heard, w.toChart(st.extClock.song));
     syncPlayBtn();
+    if (st.guide === 1) guidePoint(null, a.target, st.extClock.song);
   }
 
   // ---------- speed ----------
@@ -454,14 +460,184 @@
   const offKey = () => (st.mode === 'file' ? st.chart.title : `${st.chart.title}|${st.mode}`);
   function setOffset(ms, store = true) {
     ms = Math.round(clamp(+ms || 0, -10000, 10000));
-    const before = engine.opts.songOffset;
     $('songOffset').value = ms;
     engine.opts.songOffset = ms / 1000;
     engine._seekHold = 0;
-    // With an external player the song can't move, so the chart moves instead, without stopping.
-    if (isExt() && engine.playing) engine.shift(ms / 1000 - before);
     if (store && st.chart) { offsets[offKey()] = ms; save(OFFKEY, offsets); }
+    // The chart follows the song (YouTube, external player) through the map, so it moves to match.
+    rebuildWarp();
     updateNudge();
+  }
+
+  // ---------- sync map: sync points pin chart bars to song times ----------
+  // Points are kept per chart and per source, as { c: chart seconds, s: song seconds before the fine offset }.
+  function pointsFor() { const r = srcCur(); return (r.points && r.points[st.mode]) || []; }
+  function setPoints(list) {
+    const r = srcCur();
+    r.points = Object.assign({}, r.points, { [st.mode]: list });
+    saveSrc(); rebuildWarp();
+  }
+  function rebuildWarp() {
+    if (!st.chart) return;
+    let pts = pointsFor();
+    // External player: "first chart note at song time" is a ready-made sync point.
+    if (isExt() && !pts.length) { const F = X.parseTime($('extFirst').value); if (F != null) pts = [{ c: firstNoteT(), s: F }]; }
+    engine.warp = makeWarp(pts, engine.opts.songOffset);
+    // A file song is driven by the chart, so after a change the chart jumps to where the song is, not the song.
+    if (st.mode === 'file' && engine.playing && engine.song && !engine.song.paused) {
+      engine.follow(engine.warp.toChart(engine.song.currentTime), engine.rate, 0.001);
+    }
+    renderPoints();
+  }
+  // The song time you heard when you pressed a key: corrects for the key event's age and your tap latency.
+  function songAtTap(e) {
+    const back = (e && e.timeStamp ? clamp(performance.now() - e.timeStamp, 0, 200) / 1000 : 0) + S.tapLat / 1000;
+    if (!engine.playing) return null;
+    if (isYt()) { const v = yt.videoTime(); return v == null ? null : v - back * yt.player.getPlaybackRate(); }
+    if (isExt()) {
+      if (!st.extClock) return null;
+      return st.extClock.song + (engine.ctx.currentTime - back - engine.outLatency() - st.extClock.ctx);
+    }
+    const a = engine.song;
+    return a && !a.paused ? a.currentTime - back * a.playbackRate : null;
+  }
+  function nearestDownbeat(t) {
+    let best = st.chart.bars[0];
+    for (const b of st.chart.bars) if (Math.abs(b.t - t) < Math.abs(best.t - t)) best = b;
+    return best.t;
+  }
+  // Add a point. c: chart time it belongs to (default: the bar downbeat nearest to where the map puts the tap).
+  function addPoint(e, c, sAbs) {
+    if (!st.chart) return false;
+    const s = sAbs != null ? sAbs : songAtTap(e);
+    if (s == null) { toast(isExt() ? 'Arm and start first, then press P on a bar\'s first beat.' : 'Play the song first, then press P on a bar\'s first beat.', true); return false; }
+    const w = engine.songWarp();
+    if (c == null) c = nearestDownbeat(w.toChart(s));
+    const list = pointsFor().filter(p => Math.abs(p.c - c) > 1e-3).concat([{ c, s: s - engine.opts.songOffset }]).sort((x, y) => x.c - y.c);
+    if (!warpOk(list)) { toast("That point doesn't fit with the others: it would make the song run backwards or at a very odd tempo. Check the bar number, or Clear and start again.", true); return false; }
+    setPoints(list);
+    const bar = st.chart.barAt(c + 1e-6);
+    toast(`Sync point: bar ${bar.i + 1} at ${X.fmtTime(s, true)} in the song`);
+    return true;
+  }
+  function movePoint(i, dir) {
+    const list = pointsFor().slice(), p = list[i]; if (!p) return;
+    const bars = st.chart.bars, cur = st.chart.barAt(p.c + 1e-6).i;
+    const nb = clamp(cur + dir, 0, bars.length - 1);
+    const moved = Object.assign({}, p, { c: bars[nb].t });
+    list[i] = moved;
+    if (list.some((q, j) => j !== i && Math.abs(q.c - moved.c) < 1e-3) || !warpOk(list)) { toast("Can't move it there: it would cross another point.", true); return; }
+    setPoints(list.sort((x, y) => x.c - y.c));
+  }
+  function renderPoints() {
+    const box = $('spList'); if (!box || !st.chart) return;
+    const pts = pointsFor(), off = engine.opts.songOffset;
+    box.innerHTML = '';
+    $('spCount').textContent = pts.length ? `${pts.length} point${pts.length > 1 ? 's' : ''}` : 'None yet';
+    pts.forEach((p, i) => {
+      const row = document.createElement('div'); row.className = 'sp-row';
+      const bar = st.chart.barAt(p.c + 1e-6);
+      const onBar = Math.abs(bar.t - p.c) < 1e-3;
+      const label = document.createElement('span');
+      label.textContent = `${onBar ? `Bar ${bar.i + 1}` : `First hit, bar ${bar.i + 1}`} → ${X.fmtTime(p.s + off, true)}`;
+      const mk = (txt, aria, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = txt; b.setAttribute('aria-label', aria); b.addEventListener('click', fn); return b; };
+      row.append(label,
+        mk('◀', `Pin to the bar before bar ${bar.i + 1}`, () => movePoint(i, -1)),
+        mk('▶', `Pin to the bar after bar ${bar.i + 1}`, () => movePoint(i, 1)),
+        mk('✕', `Delete the point at bar ${bar.i + 1}`, () => setPoints(pointsFor().filter((_, j) => j !== i))));
+      box.appendChild(row);
+    });
+    const w = engine.warp, info = $('spInfo');
+    if (pts.length >= 2 && w) {
+      const pct = (1 / w.ratio - 1) * 100;
+      const a = st.chart.barAt(w.points[0].c + 1e-6).i + 1, b = st.chart.barAt(w.points[w.points.length - 1].c + 1e-6).i + 1;
+      info.textContent = Math.abs(pct) < 0.1 ? `The recording keeps the chart's tempo (bars ${a} to ${b}).`
+        : `The recording is ${Math.abs(pct).toFixed(1)}% ${pct > 0 ? 'faster' : 'slower'} than the chart between bars ${a} and ${b}; the chart stretches to match.` +
+          (Math.abs(pct) > 8 ? ' That is a big difference: check that each point is on the right bar (◀ ▶ move it).' : '');
+    } else if (pts.length === 1) info.textContent = 'One point sets where the song starts. Add a second one later in the song to match its tempo too.';
+    else info.textContent = '';
+  }
+
+  // Quick setup: tap the first hit, then a downbeat about three quarters of the way through.
+  function guideText(t) { const g = $('guideMsg'); g.textContent = t || ''; g.hidden = !t; }
+  function startGuide() {
+    const c = st.chart; if (!c) return;
+    stopAlign();
+    setPoints([]);
+    st.guide = 1;
+    const fb = c.barAt(firstNoteT()).i + 1;
+    if (isExt()) {
+      if (engine.playing) { engine.pause(); syncPlayBtn(); }
+      engine.pausedAt = 0;
+      guideText(`Step 1 of 2: start the song and tap on its first drum hit (bar ${fb}).`);
+      arm();
+      return;
+    }
+    if (st.loop) setLoop(st.loopA, st.loopB, false);
+    if (engine.playing) engine.pause();
+    engine.pausedAt = 0;
+    togglePlay();
+    guideText(`Step 1 of 2: when you hear the first drum hit (bar ${fb}), press P or tap here.`);
+  }
+  function guidePoint(e, c, sAbs) {
+    const ch = st.chart;
+    if (st.guide === 1) {
+      if (!addPoint(e, c != null ? c : firstNoteT(), sAbs)) return;
+      st.guide = 2;
+      const last = ch.notes.length ? ch.notes[ch.notes.length - 1].t : ch.duration;
+      st.guideBar = ch.barAt(firstNoteT() + (last - firstNoteT()) * 0.75).i;
+      guideText(`Step 2 of 2: the start is set. Keep playing; when the song reaches bar ${st.guideBar + 1}, press P on its first beat (the bar counter shows where you are). Esc to stop here.`);
+    } else if (st.guide === 2) {
+      // A tempo measured over a few bars is shaky: only take the tap near the bar asked for.
+      const sNow = songAtTap(e);
+      if (sNow != null) {
+        const near = ch.barAt(nearestDownbeat(engine.songWarp().toChart(sNow)) + 1e-6).i;
+        if (Math.abs(near - st.guideBar) > 4) {
+          toast(`That was around bar ${near + 1}. Wait for bar ${st.guideBar + 1}, then press P on its first beat.`, true);
+          return;
+        }
+      }
+      if (!addPoint(e)) return;
+      st.guide = 0;
+      guideText('');
+      toast($('spInfo').textContent || 'Sync points set.');
+    }
+  }
+  function endGuide() { st.guide = 0; guideText(''); }
+  function onP(e) { if (st.guide) guidePoint(e); else addPoint(e); }
+
+  // ---------- tap along: measure the remaining offset from your taps on the song's beats ----------
+  function startAlign() {
+    endGuide();
+    st.align = { errs: [] };
+    $('alignBox').hidden = false; $('alignApply').disabled = true;
+    $('alignInfo').textContent = 'Play the song and tap A on every beat you hear. 8 taps or more.';
+  }
+  function stopAlign() { st.align = null; $('alignBox').hidden = true; }
+  function alignTap(e) {
+    if (!st.align) startAlign();
+    const s = songAtTap(e);
+    if (s == null) { toast('Play the song first, then tap A along with its beats.', true); return; }
+    const w = engine.songWarp(), c = w.toChart(s), beats = st.chart.beats;
+    let best = beats[0];
+    for (const b of beats) if (Math.abs(b.t - c) < Math.abs(best.t - c)) best = b;
+    const i = beats.indexOf(best), len = beats[i + 1] ? beats[i + 1].t - best.t : 0.5;
+    const err = s - w.toSong(best.t);   // positive: the song's beat came later than the map says
+    if (Math.abs(err) > len * w.slopeAt(best.t) * 0.3) return;   // too far from any beat: a stray tap
+    const E = st.align.errs; E.push(err); if (E.length > 32) E.shift();
+    const m = E.reduce((a, b) => a + b, 0) / E.length;
+    const sd = Math.sqrt(E.reduce((a, b) => a + (b - m) ** 2, 0) / E.length);
+    st.align.mean = m;
+    const ms = Math.round(m * 1000);
+    $('alignInfo').textContent = E.length < 8 ? `${E.length} taps so far…`
+      : `${E.length} taps: the song is ${Math.abs(ms)} ms ${ms >= 0 ? 'late' : 'early'} against the chart, give or take ${Math.round(sd * 1000)} ms. ${sd > 0.04 ? 'Your taps are spread out, so take this with a pinch of salt. ' : ''}Apply to correct it.`;
+    $('alignApply').disabled = E.length < 8;
+  }
+  function applyAlign() {
+    if (!st.align || st.align.mean == null) return;
+    setOffset(Math.round((engine.opts.songOffset + st.align.mean) * 1000));
+    toast(`Sync offset now ${$('songOffset').value} ms`);
+    stopAlign();
   }
   const nudge = (d) => setOffset((+$('songOffset').value || 0) + d);
   function updateNudge() {
@@ -511,6 +687,7 @@
     } else yt.stop();
     showYtError(isYt() && yt.error ? yt.error.message : '');
     showYtBox();
+    st.extClock = null; endGuide(); stopAlign();
     setOffset(st.chart ? offsets[offKey()] || 0 : 0, false);
     checkLength();
     syncPlayBtn();
@@ -634,7 +811,14 @@
     $('ytShow').addEventListener('change', (e) => { S.ytShow = e.target.checked; persist(); showYtBox(); });
     $('ytHide').addEventListener('click', () => { S.ytShow = false; persist(); showYtBox(); });
     $('extLen').addEventListener('change', (e) => { srcCur().len = e.target.value.trim(); saveSrc(); checkLength(); });
-    $('extFirst').addEventListener('change', (e) => { srcCur().first = e.target.value.trim(); saveSrc(); checkLength(); });
+    $('extFirst').addEventListener('change', (e) => { srcCur().first = e.target.value.trim(); saveSrc(); checkLength(); rebuildWarp(); });
+    $('spGuide').addEventListener('click', startGuide);
+    $('spAdd').addEventListener('click', (e) => onP(e));
+    $('spClear').addEventListener('click', () => { setPoints([]); endGuide(); toast('Sync points cleared'); });
+    $('guideMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); if (st.guide) guidePoint(e); });
+    $('alignBtn').addEventListener('click', () => (st.align ? stopAlign() : startAlign()));
+    $('alignApply').addEventListener('click', applyAlign);
+    $('alignStop').addEventListener('click', stopAlign);
     $('tapLat').value = S.tapLat;
     $('tapLat').addEventListener('change', (e) => { S.tapLat = clamp(+e.target.value || 0, 0, 300); e.target.value = S.tapLat; persist(); });
     $('arm').addEventListener('click', () => { if (st.armed) cancelArm(); else if (engine.playing) toast('Pause first, then arm again.'); else arm(); });
@@ -658,6 +842,9 @@
       const k = e.key;
       if (st.armed && (k === ' ' || k === 'Enter')) { e.preventDefault(); tap(e); return; }
       if (k === 'Escape' && st.armed) { cancelArm(); return; }
+      if (k === 'Escape' && (st.guide || st.align)) { endGuide(); stopAlign(); return; }
+      if (k === 'p' || k === 'P') { e.preventDefault(); onP(e); return; }
+      if (k === 'a' || k === 'A') { e.preventDefault(); alignTap(e); return; }
       if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); togglePlay(); }
       else if (isExt() && (k === 'Enter' && !tgt.closest('button, a') || k === 't' || k === 'T')) { e.preventDefault(); if (!engine.playing) arm(); }
       else if (e.code === 'Comma' || e.code === 'Period') { e.preventDefault(); nudge((e.code === 'Comma' ? -1 : 1) * (e.shiftKey ? 50 : 10)); }
@@ -699,6 +886,12 @@
     }
     guard('song sync', () => engine.syncSong(st.mode === 'file'));
     if (isYt()) guard('YouTube sync', () => yt.sync(engine));
+    // External player: the song clock started at your tap runs in real time; the chart follows it through the map.
+    if (isExt() && engine.playing && st.extClock) guard('external sync', () => {
+      const w = engine.songWarp();
+      const target = w.toChart(st.extClock.song + (engine.ctx.currentTime - st.extClock.ctx));
+      engine.follow(target, 1 / w.slopeAt(target), 0.004);
+    });
     hw.draw(c, t, { loop: st.loop, loopStart: engine.opts.loopStart, loopEnd: engine.opts.loopEnd, countIn: engine.countIn() });
     tl.draw(t, st);
     if (c) {

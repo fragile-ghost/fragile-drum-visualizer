@@ -78,6 +78,7 @@
         </div>
       </div>
     </div>
+    <button class="guide-msg" id="guideMsg" type="button" hidden></button>
     <div class="arm-msg" id="armMsg" role="status" aria-live="assertive">
       <div class="big" id="armBig">Start the song, then tap on the first hit</div>
       <div class="small" id="armSmall">Tap Space, Enter, or anywhere on this screen. Esc cancels.</div>
@@ -189,6 +190,22 @@
           <button class="btn small" data-off="50">+50</button>
         </div>
         <p class="hint">Milliseconds. Raise it if the song is late against the notes, lower it if the song is early. Press , or . while playing to nudge it (Shift for 50). It is saved per chart.</p>
+        <div class="sync-map" id="syncMap">
+          <div class="sp-head"><b>Sync points</b><span id="spCount">None yet</span></div>
+          <p class="hint">When the song starts somewhere else than the chart, or its tempo drifts from the chart's, pin bars to the song: press <b>P</b> on a bar's first beat while the song plays. Quick setup does it in two taps.</p>
+          <div class="sp-list" id="spList"></div>
+          <p class="hint" id="spInfo"></p>
+          <div class="row">
+            <button class="btn small" id="spGuide" type="button">Quick setup (2 taps)</button>
+            <button class="btn small" id="spAdd" type="button">Add point (P)</button>
+            <button class="btn small" id="spClear" type="button">Clear</button>
+          </div>
+          <button class="btn small" id="alignBtn" type="button">Tap along to fine-tune (A)</button>
+          <div class="align-box" id="alignBox" hidden>
+            <p class="hint" id="alignInfo">Tap A on every beat you hear in the song. 8 taps or more.</p>
+            <div class="row"><button class="btn small primary" id="alignApply" type="button" disabled>Apply</button><button class="btn small" id="alignStop" type="button">Stop</button></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -235,6 +252,8 @@
         <dt>M</dt><dd>Metronome</dd>
         <dt>, .</dt><dd>Nudge song sync 10 ms (Shift 50)</dd>
         <dt>T</dt><dd>External player: arm, then tap to start</dd>
+        <dt>P</dt><dd>Sync point: tap on a bar's first beat in the song</dd>
+        <dt>A</dt><dd>Tap along to fine-tune the sync</dd>
       </dl>
     </section>
   </aside>
