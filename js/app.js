@@ -55,6 +55,7 @@
   function setChart(chart, parts, selected) {
     const wasPlaying = engine.playing;
     engine.pause();
+    leadIn(chart);
     st.chart = chart; engine.chart = chart;
     engine.pausedAt = 0;
     $('title').textContent = chart.title;
@@ -95,6 +96,32 @@
     updateBpm();
     songForChart(chart.title).catch((e) => console.error('Pocket: song restore failed', e));
     if (wasPlaying) togglePlay();
+  }
+
+  // Empty bars before the first drum note (common in MIDI exports) are cut so bar 1 is the first drum bar,
+  // which is where a recording's drums line up. Per chart; saved loops, positions and sync points made
+  // with a different cut are moved to match.
+  function leadIn(chart) {
+    const had = !!sources[chart.title];
+    const rec = sources[chart.title] || (sources[chart.title] = {});
+    if (!rec.keepLeadIn) Chart.trimLeadIn(chart);
+    else chart.trimmed = { bars: 0, sec: 0 };
+    const sec = chart.trimmed.sec, nb = chart.trimmed.bars;
+    const d = sec - (rec.trimSec || 0), db = nb - (rec.trimBars || 0);
+    if (had && (Math.abs(d) > 1e-6 || db)) {
+      let moved = false;
+      if (rec.points) for (const m of Object.keys(rec.points)) { if (rec.points[m].length) moved = true; rec.points[m] = rec.points[m].map(p => ({ c: p.c - d, s: p.s })); }
+      if (rec.loopA != null) { rec.loopA = Math.max(0, rec.loopA - db); rec.loopB = Math.max(rec.loopA, (rec.loopB || 0) - db); moved = moved || !!rec.loop; }
+      if (rec.pos) rec.pos = Math.max(0, rec.pos - d);
+      if (moved) setTimeout(warnOnce, 1500, 'trim:' + chart.title, db > 0
+        ? `Skipped ${db} empty bar${db > 1 ? 's' : ''} at the start. Your loop, position and sync points moved with them.`
+        : `Kept the empty bars at the start. Your loop, position and sync points moved with them.`);
+    }
+    rec.trimSec = sec; rec.trimBars = nb;
+    saveSrc();
+    const lead = rec.keepLeadIn ? Chart.leadInBars(chart) : nb;
+    $('trimLead').checked = !rec.keepLeadIn;
+    $('trimLeadText').textContent = lead ? `Skip empty bars at the start (${lead} bar${lead > 1 ? 's' : ''} ${rec.keepLeadIn ? 'kept' : 'trimmed'})` : 'Skip empty bars at the start (none in this chart)';
   }
 
   // Remember where the playhead is, so a refresh comes back to the same bar.
@@ -218,7 +245,7 @@
     if (!c) return;
     Chart.applyKit(c, K);
     tl.setChart(c);
-    const parts = [c.format, `${c.bars.length} bars`, `${c.notes.length} notes`, `${Math.round(c.startBpm)} BPM`, fmtTime(c.duration)];
+    const parts = [c.format, `${c.bars.length} bars`].concat(c.trimmed && c.trimmed.bars ? [`${c.trimmed.bars} empty bar${c.trimmed.bars > 1 ? 's' : ''} skipped`] : []).concat([ `${c.notes.length} notes`, `${Math.round(c.startBpm)} BPM`, fmtTime(c.duration)]);
     $('meta').textContent = parts.join(' · ');
     const sum = [];
     const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
@@ -813,6 +840,13 @@
     $('extLen').addEventListener('change', (e) => { srcCur().len = e.target.value.trim(); saveSrc(); checkLength(); });
     $('extFirst').addEventListener('change', (e) => { srcCur().first = e.target.value.trim(); saveSrc(); checkLength(); rebuildWarp(); });
     $('spGuide').addEventListener('click', startGuide);
+    $('trimLead').addEventListener('change', (e) => {
+      if (!st.chart) return;
+      srcCur().keepLeadIn = !e.target.checked; saveSrc();
+      // Rebuild the chart from its file, since the cut bars are gone from the current one.
+      if (st.file) parseChart($('sourceWrap').hidden ? null : +$('source').value, true);
+      else setChart(Chart.makeDemo(), [], null);
+    });
     $('spAdd').addEventListener('click', (e) => onP(e));
     $('spClear').addEventListener('click', () => { setPoints([]); endGuide(); toast('Sync points cleared'); });
     $('guideMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); if (st.guide) guidePoint(e); });

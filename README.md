@@ -36,6 +36,8 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 
 ### Lining the song up with the chart
 
+Many MIDI exports start with empty bars (a count-in, or other instruments playing before the drums). Pocket skips them by default, so bar 1 is the first bar with a drum note, which is where a recording's drums line up; the chart info says how many were skipped. Untick **Skip empty bars at the start** (View card) for songs where you want those bars kept. Saved loops, positions and sync points move with the change.
+
 A recording rarely matches a chart file exactly: a music video may have an intro before bar 1, and a band never holds the chart's exact tempo. Under Sound, **Sync points** fix both:
 
 - **Quick setup (2 taps)** plays from the top. Press **P** (or tap the yellow prompt) on the first drum hit you hear: that pins the start. Keep playing, and press P again on the first beat of the bar it names, about three quarters through: that pins the tempo. Pocket then shows something like "The recording is 1.6% slower than the chart" and stretches the chart to match.

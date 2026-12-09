@@ -103,7 +103,39 @@
       bpmAt(t) { return barAt(bars, t).bpm; },
       barAt(t) { return barAt(bars, t); },
     };
+    chart.trimmed = { bars: 0, sec: 0 };
     applyKit(chart, src.kit || window.PocketKit.defaultKit());
+    return chart;
+  }
+
+  // Whole bars before the bar holding the first drum note (count-in or other instruments in a MIDI export).
+  function leadInBars(chart) {
+    return chart.raw.length ? barAt(chart.bars, chart.raw[0].t).i : 0;
+  }
+
+  // Cut the empty bars at the start, so the first bar with a drum note is bar 1 at time 0. Everything
+  // timed moves earlier by the same amount; tempos stay right because each bar keeps its own BPM.
+  // Sets chart.trimmed = { bars, sec }.
+  function trimLeadIn(chart) {
+    const k = leadInBars(chart);
+    chart.trimmed = { bars: k, sec: k ? chart.bars[k].t : 0 };
+    if (!k) return chart;
+    const sec = chart.trimmed.sec;
+    let carry = null;   // a section that started in the cut bars carries on into the new bar 1
+    for (let i = 0; i < k; i++) if (chart.bars[i].section) carry = chart.bars[i].section;
+    const bars = chart.bars.slice(k).map((b, i) => Object.assign(b, { i, t: b.t - sec, end: b.end - sec }));
+    if (carry && !bars[0].section) bars[0].section = carry;
+    const beats = chart.beats.filter(b => b.bar >= k).map(b => Object.assign(b, { t: b.t - sec, bar: b.bar - k }));
+    const sections = [];
+    for (const b of bars) if (b.section) sections.push({ name: b.section, bar: b.i, t: b.t });
+    for (let j = 0; j < sections.length; j++) sections[j].endBar = j + 1 < sections.length ? sections[j + 1].bar - 1 : bars.length - 1;
+    for (const n of chart.raw) n.t -= sec;
+    for (const n of chart.notes) n.t -= sec;
+    Object.assign(chart, {
+      bars, beats, sections, duration: chart.duration - sec, startBpm: bars[0].bpm,
+      bpmAt(t) { return barAt(bars, t).bpm; },
+      barAt(t) { return barAt(bars, t); },
+    });
     return chart;
   }
 
@@ -338,5 +370,5 @@
     });
   }
 
-  window.PocketChart = { buildChart, applyKit, fromMidiBytes, fromScoreBytes, makeDemo };
+  window.PocketChart = { buildChart, applyKit, fromMidiBytes, fromScoreBytes, makeDemo, leadInBars, trimLeadIn };
 })();
