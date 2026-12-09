@@ -3,7 +3,8 @@ VOICE: a practice-room tool with stage energy: confident, quick to read mid-groo
 IDEA: a lit drum riser seen from the throne; notes travel down a lane onto each pad.
 PICTURE: the perspective highway with the kit row at its foot fills most of the screen.
 COLOUR and TYPE: plum-black stage, each kit piece its own colour, coral for primary action; Barlow Condensed labels, Barlow text.
-LAYOUT: header, stage left, practice panel right, transport and timeline across the bottom; stacks on phones.
+LAYOUT: the note track fills the window. While playing nothing else shows (a faint bar readout and a thin
+progress line). Paused, the header, the settings panel and the transport slide in over the dimmed track.
 */
 :root {
   color-scheme: dark;
@@ -16,14 +17,13 @@ html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 Barlow, system-ui, sans-serif; overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
 
-.app {
-  height: 100vh; height: 100dvh;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "top top" "stage panel" "foot panel";
-}
-.top { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.app { position: fixed; inset: 0; --topH: 62px; --footH: 150px; --panelW: 360px; }
+/* Overlays: shown while paused, slid away while playing (body.focus). */
+.top, .panel, .transport { position: absolute; z-index: 10; transition: transform .28s ease, opacity .28s ease; }
+body.focus .top { transform: translateY(-110%); opacity: 0; pointer-events: none; }
+body.focus .transport { transform: translateY(110%); opacity: 0; pointer-events: none; }
+body.focus .panel, body.panel-off .panel { transform: translateX(110%); opacity: 0; pointer-events: none; }
+.top { top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: rgba(21,18,25,.97); }
 .brand { display: flex; align-items: center; gap: 8px; font: 700 24px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; }
 .logo { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 50% 38%, #fff 0 14%, var(--accent) 15% 55%, #7a1f2c 56%); box-shadow: 0 0 14px rgba(255,84,104,.5); }
 .song { flex: 1; overflow: hidden; }
@@ -40,7 +40,19 @@ button, input, select { font: inherit; color: inherit; }
 .btn.play { width: 60px; height: 60px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border: 0; font-size: 22px; box-shadow: 0 0 22px rgba(255,84,104,.35); }
 .btn.play.on { background: var(--ink); box-shadow: none; }
 
-.stage { grid-area: stage; position: relative; overflow: hidden; background: var(--bg); }
+.stage { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+.stage::after { content: ''; position: absolute; inset: 0; background: rgba(11,10,14,.5); pointer-events: none; transition: opacity .28s; z-index: 1; }
+body.focus .stage::after { opacity: 0; }
+body.focus .arrange, body.focus .arrange-tip, body.focus .nudge { display: none; }
+.big-play { position: absolute; left: calc((100% - var(--panelW)) / 2); top: calc(var(--topH) + (100% - var(--topH) - var(--footH)) / 2); transform: translate(-50%, -50%); z-index: 4;
+  width: 96px; height: 96px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font-size: 38px; cursor: pointer; box-shadow: 0 0 40px rgba(255,84,104,.45); }
+body.panel-off .big-play { left: 50%; }
+body.focus .big-play { display: none; }
+.focus-read { position: absolute; left: 14px; top: 10px; z-index: 3; font: 600 15px/1.2 "Barlow Condensed", sans-serif; color: rgba(242,238,246,.38); pointer-events: none; display: none; font-variant-numeric: tabular-nums; }
+body.focus .focus-read { display: block; }
+.focus-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: rgba(255,84,104,.55); z-index: 3; pointer-events: none; display: none; }
+body.focus .focus-bar { display: block; }
+body.focus .yt-box { width: 220px !important; height: 146px !important; opacity: .85; resize: none; }
 #hw { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 10px; background: rgba(27,23,32,.95); border: 1px solid var(--line); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; }
 .toast.show { opacity: 1; }
@@ -52,7 +64,7 @@ button, input, select { font: inherit; color: inherit; }
 .drop { position: absolute; inset: 12px; border: 2px dashed var(--sky); border-radius: 18px; display: none; align-items: center; justify-content: center; background: rgba(11,10,14,.8); font: 600 22px "Barlow Condensed", sans-serif; text-align: center; padding: 20px; }
 .drop.show { display: flex; }
 
-.panel { grid-area: panel; overflow-y: auto; padding: 12px; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.panel { right: 0; top: var(--topH); bottom: var(--footH); width: var(--panelW); overflow-y: auto; padding: 12px; background: rgba(21,18,25,.97); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
 .card h2 { margin: 0; font: 700 17px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; color: var(--mute); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -132,7 +144,7 @@ input.bad { border-color: var(--accent); }
 .keys dt { font-weight: 600; color: var(--ink); }
 .keys dd { margin: 0; color: var(--mute); }
 
-.transport { grid-area: foot; border-top: 1px solid var(--line); background: var(--bg2); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.transport { left: 0; right: 0; bottom: 0; border-top: 1px solid var(--line); background: rgba(21,18,25,.97); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
 .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .readout { display: flex; gap: 22px; margin-left: 12px; flex-wrap: wrap; }
 .readout div { display: flex; flex-direction: column; }
@@ -149,12 +161,16 @@ input.bad { border-color: var(--accent); }
 .map-table small { display: block; color: var(--mute); font-size: 12px; }
 .map-table select { font-size: 14px; max-width: 150px; }
 
-@media (max-width: 900px) {
-  body { overflow: auto; }
-  .app { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 62vh auto auto; grid-template-areas: "top" "stage" "foot" "panel"; }
-  .panel { border-left: 0; overflow: visible; }
-  .top { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .app { --panelW: 100vw; }
+  .panel { left: 0; width: auto; border-left: 0; }
+  .top { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+  .brand { font-size: 20px; }
   .song { order: 3; flex-basis: 100%; }
+  .actions .btn { min-height: 36px; padding: 0 10px; }
   .readout { margin-left: 0; gap: 14px; }
+  .transport { padding: 6px 10px 10px; }
+  .timeline { height: 48px; }
+  .big-play { width: 80px; height: 80px; }
 }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }

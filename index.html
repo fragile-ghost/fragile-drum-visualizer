@@ -61,12 +61,16 @@
       <input type="file" id="chartFile" accept=".mid,.midi,.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.musicxml,.xml,.mxl,.cap" hidden>
       <label class="btn" for="songFile">Add song audio</label>
       <button class="btn" id="loadDemo" type="button">Load demo</button>
+      <button class="btn" id="panelBtn" type="button" aria-expanded="true">Settings</button>
       <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden>
     </div>
   </header>
 
   <main class="stage">
-    <canvas id="hw" aria-label="Note highway"></canvas>
+    <canvas id="hw" aria-label="Note highway. While playing, click or tap it to pause."></canvas>
+    <div class="focus-read" id="focusRead" aria-hidden="true"></div>
+    <div class="focus-bar" id="focusBar" aria-hidden="true"></div>
+    <button class="big-play" id="bigPlay" type="button" aria-label="Play">▶</button>
     <button class="btn small arrange" id="arrange" type="button">Arrange pads</button>
     <div class="arrange-tip" id="arrangeTip">Drag each pad to where that piece sits on your kit. Pads snap to the grid.</div>
     <div class="yt-box" id="ytBox" hidden>

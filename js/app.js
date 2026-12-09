@@ -881,6 +881,20 @@
     });
     $('spAdd').addEventListener('click', (e) => onP(e));
     $('spClear').addEventListener('click', () => { setPoints([]); endGuide(); toast('Sync points cleared'); });
+    // While playing, a click or tap on the track pauses; paused, the big button plays.
+    $('hw').addEventListener('pointerdown', (e) => {
+      if (!engine.playing || st.armed || hw.arranging || st.guide || st.align) return;
+      e.preventDefault(); togglePlay();
+    });
+    $('bigPlay').addEventListener('click', () => togglePlay());
+    // Settings panel: open by default on wide screens, closed on phones so the track shows.
+    const setPanel = (on) => { document.body.classList.toggle('panel-off', !on); $('panelBtn').setAttribute('aria-expanded', String(on)); };
+    setPanel(window.innerWidth > 760);
+    $('panelBtn').addEventListener('click', () => setPanel(document.body.classList.contains('panel-off')));
+    // The panel sits between the header and the transport, whatever their height.
+    const fitPanel = () => { const a = $('app').style; a.setProperty('--topH', $('app').querySelector('.top').offsetHeight + 'px'); a.setProperty('--footH', $('app').querySelector('.transport').offsetHeight + 'px'); };
+    fitPanel(); window.addEventListener('resize', fitPanel);
+    if (window.ResizeObserver) { const ro = new ResizeObserver(fitPanel); ro.observe($('app').querySelector('.top')); ro.observe($('app').querySelector('.transport')); }
     $('guideMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); if (st.guide) guidePoint(e); });
     $('alignBtn').addEventListener('click', () => (st.align ? stopAlign() : startAlign()));
     $('alignApply').addEventListener('click', applyAlign);
@@ -960,6 +974,16 @@
       const target = w.toChart(st.extClock.song + (engine.ctx.currentTime - st.extClock.ctx));
       engine.follow(target, 1 / w.slopeAt(target), 0.004);
     });
+    // Focus mode: while playing (or armed for an external player) the track has the whole window.
+    const focus = engine.playing || st.armed;
+    if (focus !== st.focus) { st.focus = focus; document.body.classList.toggle('focus', focus); }
+    if (c && focus) {
+      const fb = c.barAt(Math.max(0, t));
+      let fs = ''; for (const s2 of c.sections) if (s2.t <= Math.max(0, t) + 1e-6) fs = s2.name;
+      const fr = t < 0 ? 'Intro' : `Bar ${fb.i + 1}${fs ? ' · ' + fs : ''}`;
+      if (fr !== st.focusText) { st.focusText = fr; $('focusRead').textContent = fr; }
+      $('focusBar').style.width = `${clamp(t / c.duration, 0, 1) * 100}%`;
+    }
     hw.draw(c, t, { loop: st.loop, loopStart: engine.opts.loopStart, loopEnd: engine.opts.loopEnd, countIn: engine.countIn() });
     tl.draw(t, st);
     if (c) {
