@@ -194,3 +194,33 @@ test('Song file: loop wraps take the song back too', () => {
   check(r.worst < 0.05, `worst drift after wraps ${Math.round(r.worst * 1000)} ms`);
   note(`${r.seeks} seeks over 12 s with ${Math.floor((12 - 0.06) / 4)} loop wraps`);
 });
+
+test('Metronome: subdivisions stay even with an uneven timer, across tempo and time signature changes', () => {
+  const D = 480, notes = [{ tick: 0, key: 36, vel: 100 }, { tick: D * 4 * 6, key: 36, vel: 100 }];
+  const c = C.buildChart({ title: 't', division: D, tempos: [{ tick: 0, uspq: 500000 }, { tick: D * 8, uspq: 400000 }], timeSigs: [{ tick: 0, num: 4, den: 4 }, { tick: D * 4 * 3, num: 6, den: 8 }], markers: [], notes });
+  const e = engine(c, { metroSub: 2, drums: false });
+  let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const clicks = []; e.ensure(); const orig = e._click.bind(e); e._click = (when, accent, ci, sub) => { clicks.push(e.chartTimeAtCtx(when)); orig(when, accent, ci, sub); };
+  e.play(0);
+  while (e.ctx.currentTime < c.duration) { e.ctx.currentTime += 0.005 + rnd() * 0.1; e._schedule(); }
+  const ts = clicks.filter(t => t < c.bars[c.bars.length - 1].t - 1e-6).sort((a, b) => a - b);
+  check(new Set(ts.map(t => t.toFixed(6))).size === ts.length, 'no click twice');
+  const want = c.beats.filter(b => b.t < c.bars[c.bars.length - 1].t - 1e-6).length * 2;
+  check(ts.length === want, `${ts.length} clicks, expected ${want}`);
+});
+
+test('Count-in display keeps counting down after a speed change', () => {
+  const c = grooveChart(), e = engine(c, { countInBars: 1 });
+  e.play(0); e.ctx.currentTime = 0.06 + 0.6; e._schedule();   // 1 beat and a bit in
+  e.setRate(0.5);
+  e.ctx.currentTime += 0.5; e._schedule();                       // half a beat later at half speed
+  const ci = e.countIn();
+  check(ci && ci.remaining === 3, `remaining ${ci && ci.remaining}`);
+});
+
+test('Pausing during the count-in keeps the start point', () => {
+  const c = grooveChart(), e = engine(c, { countInBars: 1 });
+  e.play(c.bars[4].t); e.ctx.currentTime = 1.0; e._schedule();
+  e.pause();
+  near(e.pausedAt, c.bars[4].t, 1e-9, 'start point after pausing in the count-in');
+});

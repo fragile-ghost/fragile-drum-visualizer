@@ -58,9 +58,14 @@ test('Kit: fast double kicks on a single pedal are marked optional', () => {
 });
 
 test('Kit: kick gap of 0 can be entered to show every kick as required', () => {
-  // The settings field uses `+value || 110`, so typing 0 snaps back to 110.
-  const v = 0, stored = Math.max(0, Math.min(1000, +v || 110));
-  check(stored === 0, `typing 0 stores ${stored}`);
+  const app = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+  check(app.includes('K.kickGapMs = numOr('), 'the kick gap field reads its value with numOr');
+  const line = (name) => (app.split('\n').find(l => l.trim().startsWith(`function ${name}(`)) || '');
+  const numOr = new Function(`${line('clamp')}\n${line('numOr')}\nreturn numOr;`)();
+  check(numOr('0', 110, 0, 1000) === 0, `typing 0 stores ${numOr('0', 110, 0, 1000)}`);
+  check(numOr('', 110, 0, 1000) === 110 && numOr('abc', 110, 0, 1000) === 110 && numOr('5000', 110, 0, 1000) === 1000, 'blank, junk and too big');
+  const c = C.fromMidiBytes(new Uint8Array(fixture('midi', 'double-kick.mid')), 'dk', null).chart;
+  check(C.applyKit(c, myKit({ kickGapMs: 0 })).optional === 0, 'gap 0: no optional kicks');
 });
 
 test('Kit: optional kicks are judged at the playback speed', () => {
