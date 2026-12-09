@@ -665,7 +665,7 @@
       `The song's beat is ${Math.abs(ms)} ms ${ms >= 0 ? 'late' : 'early'} against the chart's. ${sd > 40 ? 'Your taps are spread out, so take this with a pinch of salt. ' : ''}` +
       `Align beats fixes that without touching the tempo.${r.points ? '' : ' Keep tapping for a bar or two more to match the tempo as well.'}`;
     $('alignApply').disabled = false;
-    $('alignTempo').disabled = !r.points;
+    $('alignTempo').disabled = !r.lock;
   }
   // Phase only: move the sync by the measured amount (at most half a beat), no tempo change.
   function applyAlign() {
@@ -674,15 +674,28 @@
     toast(`Beats aligned: sync offset now ${$('songOffset').value} ms`);
     stopAlign();
   }
-  // Also match the tempo: pin the first and last whole bar you tapped through to your taps.
-  function applyTempo() {
-    const r = st.align && st.align.res; if (!r || !r.points) return;
-    const off = engine.opts.songOffset, [p1, p2] = r.points;
-    const list = pointsFor().filter(p => p.c < p1.c - 1e-3 || p.c > p2.c + 1e-3)
-      .concat(r.points.map(p => ({ c: p.c, s: p.s - off }))).sort((x, y) => x.c - y.c);
-    if (!warpOk(list)) { toast("Those taps don't fit with your other sync points. Clear them and try again.", true); return; }
+  // Lock the beat: pin the bar line in the middle of your taps to where you tapped it. The tempo then comes
+  // from the distance to the other sync points, which is far more exact than a tempo measured over a few
+  // bars (that one, carried across the whole song, could end up a bar out).
+  // Near another point (under 16 bars) the stretch between them would be too short to trust, so that
+  // point just moves by the measured phase instead.
+  function lockBeat(r) {
+    if (!r || !r.lock || !st.chart) return false;
+    const off = engine.opts.songOffset, pts = pointsFor(), bars = st.chart.bars;
+    const barOf = (c) => st.chart.barAt(c + 1e-6).i, lb = barOf(r.lock.c);
+    let near = null;
+    for (const p of pts) if (!near || Math.abs(barOf(p.c) - lb) < Math.abs(barOf(near.c) - lb)) near = p;
+    let list;
+    if (near && Math.abs(barOf(near.c) - lb) < 16) list = pts.map(p => (p === near ? { c: p.c, s: p.s + r.phase } : p));
+    else list = pts.filter(p => Math.abs(barOf(p.c) - lb) >= 4).concat([{ c: r.lock.c, s: r.lock.s - off }]).sort((x, y) => x.c - y.c);
+    if (!warpOk(list)) return false;
     setPoints(list);
-    toast(`Tempo matched: the chart now follows the song's ${r.songBpm.toFixed(1)} BPM here`);
+    return bars.length > 0;
+  }
+  function applyTempo() {
+    const r = st.align && st.align.res; if (!r) return;
+    if (!lockBeat(r)) { toast("Those taps don't fit with your other sync points. Clear them and try again.", true); return; }
+    toast('Beat locked here');
     stopAlign();
   }
   const nudge = (d) => setOffset((+$('songOffset').value || 0) + d);

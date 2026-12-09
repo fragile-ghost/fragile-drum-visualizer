@@ -535,8 +535,21 @@
     for (let j = 0; j < beats.length; j++) if (Math.abs(beats[j].t - cMid) < Math.abs(beats[jm].t - cMid)) jm = j;
     const phase = sMid - warp.toSong(beats[jm].t);
     const chartBpm = chart.bpmAt(beats[j0].t);
-    if (first == null || end === first) return { points: null, songBpm, chartBpm, phase };
-    return { points: [{ c: beats[first].t, s: songOf(first) }, { c: beats[end].t, s: songOf(end) }], songBpm, chartBpm, phase };
+    // Lock point: the bar line nearest the middle of the taps, at the song time the taps put it.
+    // One point, not two: a tempo measured over a few bars is off by a fraction of a percent, and
+    // carried across a whole song that adds up to a bar. The tempo comes from the distance to other points.
+    // Which chart beat the middle tap is on: when the map is already a fraction of a beat out there, ask the
+    // nearest existing point instead, run forward at the tempo you tapped (much closer over a few bars).
+    let cGuess = cMid, near = null;
+    for (const p of warp.points || []) if (!near || Math.abs(p.c - cMid) < Math.abs(near.c - cMid)) near = p;
+    if (near) cGuess = near.c + (sMid - warp.toSong(near.c)) * chartLen / beat;
+    let jL = j0;
+    for (let j = 0; j < beats.length; j++) if (Math.abs(beats[j].t - cGuess) < Math.abs(beats[jL].t - cGuess)) jL = j;
+    let jd = null;
+    for (let j = Math.max(0, jL - 8); j < Math.min(beats.length, jL + 9); j++) if (beats[j].down && (jd == null || Math.abs(j - jL) < Math.abs(jd - jL))) jd = j;
+    const lock = jd == null ? null : { c: beats[jd].t, s: sMid + beat * (jd - jL) };
+    if (first == null || end === first) return { points: null, lock, songBpm, chartBpm, phase };
+    return { points: [{ c: beats[first].t, s: songOf(first) }, { c: beats[end].t, s: songOf(end) }], lock, songBpm, chartBpm, phase };
   }
 
   window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk, fitBeats, tempoFromTaps };
