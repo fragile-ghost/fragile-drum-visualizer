@@ -1,6 +1,6 @@
 // Offline support: the app files are cached so Pocket opens without a connection.
 // Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION = 'pocket-v4';
+const VERSION = 'pocket-v5';
 // Sound sets are big and never change, so they live in their own cache that app updates leave alone.
 const SOUNDS = 'pocket-sounds-v1';
 const SHELL = [

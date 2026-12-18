@@ -15,7 +15,7 @@
     speed: 100, trainer: false, trainStep: 5, trainMax: 100,
     metro: true, metroVol: 0.6, metroSub: 1, countIn: 1, countEach: false,
     drums: true, drumVol: 0.7, backing: true, backingVol: 0.6, sound: 'rock', drumKit: 'auto', songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
-    tapLat: 30, ytShow: true,
+    tapLat: 30, ytShow: true, avLat: 0,
   });
   const offsets = load(OFFKEY, {});
   // Per-chart song source: { mode: 'file' | 'youtube' | 'external', yt, len, first }
@@ -33,6 +33,7 @@
 
   // ---------- core objects ----------
   const engine = new Engine();
+  engine.opts.avLatency = S.avLat / 1000;
   const hw = new Highway($('hw'));
   const tl = new Timeline($('tl'), {
     onSeek: (t) => { seekTo(t); },
@@ -391,6 +392,7 @@
     b.classList.toggle('on', engine.playing);
     b.setAttribute('aria-label', engine.playing ? 'Pause' : st.armed ? 'Cancel arm' : isExt() ? 'Arm' : 'Play');
     keepAwake(engine.playing);
+    latInfo();
   }
 
   // ---------- phone helpers ----------
@@ -476,7 +478,7 @@
     }
     st.armed = { target };
     $('armBig').textContent = big;
-    $('armSmall').textContent = `${small} Tap Space, Enter, or anywhere on this screen. Esc cancels.`;
+    $('armSmall').textContent = `${small} Tap Space, Enter, or anywhere on this screen. ✕ (top right) or Esc cancels.`;
     $('armMsg').classList.add('show');
     $('arm').textContent = 'Cancel arm';
     syncPlayBtn();
@@ -580,13 +582,14 @@
   function songAtTap(e) {
     const back = (e && e.timeStamp ? clamp(performance.now() - e.timeStamp, 0, 200) / 1000 : 0) + S.tapLat / 1000;
     if (!engine.playing) return null;
-    if (isYt()) { const v = yt.videoTime(); return v == null ? null : v - back * yt.player.getPlaybackRate(); }
+    // A song or video you hear reaches you the audio delay after its own clock (Bluetooth adds a lot).
+    if (isYt()) { const v = yt.videoTime(); return v == null ? null : v - (back + engine.outLatency()) * yt.player.getPlaybackRate(); }
     if (isExt()) {
       if (!st.extClock) return null;
       return st.extClock.song + (engine.ctx.currentTime - back - engine.outLatency() - st.extClock.ctx);
     }
     const a = engine.song;
-    return a && !a.paused ? a.currentTime - back * a.playbackRate : null;
+    return a && !a.paused ? a.currentTime - (back + engine.outLatency()) * a.playbackRate : null;
   }
   function nearestDownbeat(t) {
     let best = st.chart.bars[0];
@@ -670,6 +673,15 @@
     engine.pausedAt = 0;
     togglePlay();
     guideText('Listen… and tap on the very first drum hit.');
+  }
+  // The way out of Sync to song (and of arming for another player) at any point before it's done:
+  // the ✕ button on the track, or Esc.
+  function cancelSync() {
+    const was = st.armed || st.guide;
+    cancelArm();
+    if (st.guide === 1 && engine.playing) { engine.pause(); syncPlayBtn(); }
+    if (st.guide) endGuide();
+    if (was) toast('Sync cancelled');
   }
   function unquiet() {
     if (!st.quiet) return;
@@ -1129,6 +1141,10 @@
     $('tapLat').addEventListener('change', (e) => { S.tapLat = clamp(+e.target.value || 0, 0, 300); e.target.value = S.tapLat; persist(); });
     $('arm').addEventListener('click', () => { if (st.armed) cancelArm(); else if (engine.playing) toast('Pause first, then arm again.'); else arm(); });
     $('armMsg').addEventListener('pointerdown', (e) => { e.preventDefault(); tap(e); });
+    // pointerdown is stopped here so it never counts as a tap on the screen behind it.
+    $('syncCancel').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    $('syncCancel').addEventListener('click', (e) => { e.stopPropagation(); cancelSync(); });
+    bindLatency();
     $('source').addEventListener('change', (e) => { if (st.file) parseChart(+e.target.value); });
 
     // Drag and drop
@@ -1143,11 +1159,13 @@
 
     // Keys
     window.addEventListener('keydown', (e) => {
+      if (calKey(e)) return;
+      if (cal.on) return;
       const tgt = e.target instanceof Element ? e.target : document.body;
       if (tgt.closest('input[type=number], input[type=text], input[type=url], select') || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
       if (st.armed && (k === ' ' || k === 'Enter')) { e.preventDefault(); tap(e); return; }
-      if (k === 'Escape' && st.armed) { cancelArm(); return; }
+      if (k === 'Escape' && (st.armed || st.guide === 1)) { cancelSync(); return; }
       if (k === 'Escape' && (st.guide || st.align)) { endGuide(); stopAlign(); return; }
       if (st.guide && engine.playing && (k === ' ' || k === 'Enter') && st.guide === 1) { e.preventDefault(); guidePoint(e); return; }
       if (st.guide === 3 && k === ' ') { endGuide(); }   // Space in step 3: done, and pause
@@ -1167,6 +1185,151 @@
 
     window.addEventListener('resize', () => hw.resize());
     if (window.ResizeObserver) new ResizeObserver(() => hw.resize()).observe($('hw'));
+  }
+
+  // ---------- audio delay (Bluetooth) ----------
+  // The notes are drawn the audio delay behind the sound we schedule, so they reach the line when you hear it.
+  // The delay is what the browser reports plus the extra you set here (or measure by tapping along to clicks).
+  const LAT_MIN = -100, LAT_MAX = 1000;
+  function setLatency(ms, quiet) {
+    ms = clamp(Math.round(ms), LAT_MIN, LAT_MAX);
+    S.avLat = ms; persist();
+    engine.opts.avLatency = ms / 1000;
+    $('avLat').value = ms;
+    latInfo();
+    if (!quiet) toast(`Audio delay ${ms} ms`);
+  }
+  function latInfo() {
+    const rep = Math.round(engine.reportedLatency() * 1000);
+    $('avLatInfo').textContent = engine.ctx
+      ? `Your browser adds ${rep} ms on its own, so the notes are drawn ${rep + S.avLat} ms behind the sound in all.`
+      : (S.avLat ? `The notes are drawn ${S.avLat} ms later than the sound is sent, plus whatever your browser reports.` : '');
+  }
+
+  // Calibration: steady clicks; you tap on each one as you hear it. Where your taps land between the
+  // clicks is the delay. The ring flashes when each click should reach you by the current setting,
+  // so once it's right, the flash and the sound line up.
+  const CAL = { interval: 0.8, skip: 2, need: 14, maxClicks: 40 };
+  const cal = { on: false, t0: 0, taps: [], timer: 0, raf: 0, next: 0, result: null };
+  function calOpen() {
+    if (engine.playing) { engine.pause(); syncPlayBtn(); }
+    if (st.armed || st.guide) cancelSync();
+    const ctx = engine.ensure();
+    if (ctx.state === 'suspended') ctx.resume();
+    $('calib').hidden = false;
+    document.body.classList.add('calibrating');
+    calStart();
+  }
+  function calStart() {
+    calStopClicks();
+    const ctx = engine.ctx;
+    cal.on = true; cal.taps = []; cal.result = null; cal.next = 0;
+    cal.t0 = ctx.currentTime + 0.8;
+    $('calibRes').hidden = true; $('calibPad').disabled = false;
+    $('calibMsg').textContent = 'Tap the circle (or press Space) right on each click you hear. Keep it steady, like playing along.';
+    calCount();
+    // Schedule a little ahead, from a timer, so the clicks stay steady even if the screen is busy.
+    const ahead = () => {
+      const horizon = engine.ctx.currentTime + 1.2;
+      while (cal.next < CAL.maxClicks && cal.t0 + cal.next * CAL.interval < horizon) { calClick(cal.t0 + cal.next * CAL.interval, cal.next % 4 === 0); cal.next++; }
+      if (cal.next >= CAL.maxClicks && engine.ctx.currentTime > cal.t0 + CAL.maxClicks * CAL.interval + 0.8) calFinish();
+    };
+    ahead(); cal.timer = setInterval(ahead, 100);
+    const flash = () => {
+      cal.raf = requestAnimationFrame(flash);
+      const heard = engine.ctx.currentTime - engine.outLatency() - cal.t0;
+      const k = Math.floor(heard / CAL.interval), on = k >= 0 && k < cal.next && heard - k * CAL.interval < 0.09;
+      $('calibRing').classList.toggle('on', on);
+    };
+    cancelAnimationFrame(cal.raf); flash();
+  }
+  function calClick(when, accent) {
+    const ctx = engine.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = accent ? 1760 : 1320;
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.9, when + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
+    o.connect(g); g.connect(engine.master);
+    o.start(when); o.stop(when + 0.08);
+    (cal.nodes = cal.nodes || []).push(o);
+  }
+  function calStopClicks() {
+    clearInterval(cal.timer); cal.timer = 0;
+    for (const o of cal.nodes || []) { try { o.stop(); } catch (e) { /* already done */ } }
+    cal.nodes = [];
+  }
+  function calCount() {
+    const got = Math.max(0, cal.taps.length - CAL.skip);
+    $('calibCount').textContent = cal.taps.length <= CAL.skip ? 'Listen, and start tapping along' : `${got} of ${CAL.need}`;
+  }
+  function calTap(e) {
+    if (!cal.on || cal.result) return;
+    const ctx = engine.ctx;
+    const lag = e && e.timeStamp ? clamp(performance.now() - e.timeStamp, 0, 200) : 0;
+    const t = ctx.currentTime - lag / 1000;
+    if (t < cal.t0 - 0.2) return;   // before the first click: not counted
+    cal.taps.push(t);
+    const p = $('calibPad'); p.classList.add('hit'); setTimeout(() => p.classList.remove('hit'), 80);
+    calCount();
+    if (cal.taps.length >= CAL.skip + CAL.need) calFinish();
+  }
+  function calFinish() {
+    if (cal.result) return;
+    calStopClicks(); cancelAnimationFrame(cal.raf); $('calibRing').classList.remove('on'); $('calibPad').classList.remove('hit');
+    $('calibPad').disabled = true;
+    // The first taps are you finding the beat, so they don't count.
+    const fit = window.PocketAudio.fitTapDelay(cal.taps.slice(CAL.skip), cal.t0, CAL.interval, 8);
+    cal.result = { fit };
+    if (!fit) {
+      $('calibMsg').textContent = 'Not enough steady taps to measure. Try again, tapping on every click.';
+      $('calibCount').textContent = '';
+      $('calibUse').hidden = true; $('calibRes').hidden = false;
+      return;
+    }
+    const total = Math.round(fit.delay * 1000), rep = Math.round(engine.reportedLatency() * 1000);
+    const extra = clamp(total - rep, LAT_MIN, LAT_MAX);
+    cal.result.extra = extra;
+    const uneven = fit.sd > 0.035;
+    $('calibCount').textContent = `${total} ms`;
+    $('calibMsg').textContent = `Sound reaches you about ${total} ms after it's sent` +
+      (rep ? ` (your browser knows about ${rep} ms of that)` : '') + '.' +
+      (uneven ? ` Your taps were a bit uneven (±${Math.round(fit.sd * 1000)} ms), so another try may be closer.` : '');
+    $('calibUse').textContent = `Use ${extra} ms`;
+    $('calibUse').hidden = false; $('calibRes').hidden = false;
+    $('calibUse').focus();
+  }
+  function calClose() {
+    calStopClicks(); cancelAnimationFrame(cal.raf);
+    cal.on = false; cal.result = null;
+    $('calib').hidden = true;
+    document.body.classList.remove('calibrating');
+    $('calibRing').classList.remove('on');
+    latInfo();
+  }
+  function bindLatency() {
+    $('avLat').value = S.avLat;
+    latInfo();
+    $('avLat').addEventListener('change', (e) => setLatency(numOr(e.target.value, 0, LAT_MIN, LAT_MAX), true));
+    document.querySelectorAll('[data-lat]').forEach(b => b.addEventListener('click', () => setLatency(S.avLat + +b.dataset.lat, true)));
+    $('calibBtn').addEventListener('click', calOpen);
+    $('calibUse').addEventListener('click', () => { if (cal.result && cal.result.extra != null) setLatency(cal.result.extra); calClose(); });
+    $('calibAgain').addEventListener('click', calStart);
+    $('calibClose').addEventListener('click', calClose);
+    // The circle, and anywhere else that isn't a button, counts as a tap: a phone on a stand is easy to hit.
+    // pointerdown (not click) so a tap counts the moment it lands.
+    $('calib').addEventListener('pointerdown', (e) => {
+      const b = e.target instanceof Element && e.target.closest('button');
+      if (b && b.id !== 'calibPad') return;
+      e.preventDefault(); calTap(e);
+    });
+  }
+  // Keys while calibrating. Returns true when the key was used.
+  function calKey(e) {
+    if (!cal.on) return false;
+    if (e.key === 'Escape') { e.preventDefault(); calClose(); return true; }
+    if ((e.key === ' ' || e.key === 'Enter') && !cal.result) { e.preventDefault(); if (!e.repeat) calTap(e); return true; }
+    if (e.key === ' ' || e.key === 'Enter') return false;   // result showing: Space/Enter press the focused button
+    return true;   // other keys do nothing while the clicks play
   }
 
   // ---------- frame loop ----------
@@ -1206,6 +1369,8 @@
     const focus = engine.playing || st.armed;
     const pad = !!(st.guide && engine.playing);
     if ($('tapPad').hidden === pad) $('tapPad').hidden = !pad;
+    const canCancel = !!(st.armed || st.guide === 1);
+    if ($('syncCancel').hidden === canCancel) $('syncCancel').hidden = !canCancel;
     if (focus !== st.focus) { st.focus = focus; document.body.classList.toggle('focus', focus); }
     if (c && focus) {
       const fb = c.barAt(Math.max(0, t));

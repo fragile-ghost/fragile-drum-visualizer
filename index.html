@@ -92,9 +92,10 @@
     </div>
     <button class="guide-msg" id="guideMsg" type="button" hidden></button>
     <button class="tap-pad" id="tapPad" type="button" hidden>Tap here</button>
+    <button class="btn small sync-cancel" id="syncCancel" type="button" hidden>✕ Cancel sync</button>
     <div class="arm-msg" id="armMsg" role="status" aria-live="assertive">
       <div class="big" id="armBig">Start the song, then tap on the first hit</div>
-      <div class="small" id="armSmall">Tap Space, Enter, or anywhere on this screen. Esc cancels.</div>
+      <div class="small" id="armSmall">Tap Space, Enter, or anywhere on this screen. ✕ (top right) or Esc cancels.</div>
     </div>
     <div class="nudge" id="nudge">
       <span>Sync</span>
@@ -105,6 +106,20 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="drop" id="drop"><div>Drop a chart (MIDI, Guitar Pro) or a song audio file</div></div>
   </main>
+
+  <div class="calib" id="calib" role="dialog" aria-modal="true" aria-labelledby="calibH" hidden>
+    <div class="calib-box">
+      <h2 id="calibH">Tap along to the clicks</h2>
+      <p class="calib-msg" id="calibMsg"></p>
+      <button class="calib-pad" id="calibPad" type="button" aria-label="Tap on each click"><span class="calib-ring" id="calibRing"></span><span class="calib-count" id="calibCount" aria-live="polite"></span></button>
+      <p class="hint">The ring flashes when each click should reach you with the delay set now. When it's right, the flash and the click land together.</p>
+      <div class="row calib-res" id="calibRes" hidden>
+        <button class="btn primary" id="calibUse" type="button">Use</button>
+        <button class="btn" id="calibAgain" type="button">Try again</button>
+      </div>
+      <button class="btn small" id="calibClose" type="button">Close</button>
+    </div>
+  </div>
 
   <aside class="panel" id="panel">
     <section class="card sync-card">
@@ -276,6 +291,18 @@
     </section>
 
     <section class="card">
+      <h2>Audio delay</h2>
+      <p class="hint">Bluetooth speakers and headphones play sound late. Set the delay so notes hit the line when you hear them.</p>
+      <div class="row lat-row">
+        <button class="btn small" type="button" data-lat="-10" aria-label="Less audio delay, 10 ms">−</button>
+        <label>Extra delay <input type="number" id="avLat" min="-100" max="1000" step="5" value="0" inputmode="numeric"> ms</label>
+        <button class="btn small" type="button" data-lat="10" aria-label="More audio delay, 10 ms">+</button>
+      </div>
+      <p class="hint" id="avLatInfo"></p>
+      <button class="btn primary" id="calibBtn" type="button">Calibrate: tap along to the sound</button>
+    </section>
+
+    <section class="card">
       <h2>Display</h2>
       <label class="grow">Display
         <select id="viewMode"><option value="map">Kit map: notes fly to each piece</option><option value="lanes">Straight lanes</option></select>
@@ -307,6 +334,7 @@
         <dt>M</dt><dd>Metronome</dd>
         <dt>, .</dt><dd>Nudge song sync 10 ms (Shift 50)</dd>
         <dt>T</dt><dd>External player: arm, then tap to start</dd>
+        <dt>Esc</dt><dd>Cancel arm or Sync to song</dd>
         <dt>Click</dt><dd>On the track while playing: pause</dd>
       </dl>
     </section>

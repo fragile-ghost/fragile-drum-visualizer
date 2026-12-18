@@ -55,11 +55,17 @@ A recording rarely matches a chart file exactly: a music video may have an intro
 2. **Tap when the drums start**: press Start; the song plays from the top with the chart quiet. Tap the big **Tap here** button (or anywhere on the track) on the very first drum hit. That's it: you're synced.
 3. **Optional, lock the beat**: keep tapping along on the beat for a few bars. Every steady run of 8 taps locks the beat there, automatically. Later in the song works best. Click the message at the top when you're done.
 
+Changed your mind? **✕ Cancel sync** (top right of the track) or Esc gets you out at any point before the tap, and puts everything back.
+
 The panel then shows one line, such as "Synced to YouTube video: drums start at 0:05.9". **Notes earlier / Notes later** nudge by 10 ms, and **Redo sync** starts over. Everything else (the offset in ms, the list of sync points, the tap-the-beat tool) is under **Advanced**.
 
 While playing, the track fills the window. Click or tap it to pause, and the controls slide back in.
 
 When the song starts before bar 1, ⏮ / Home go to the song's 0:00. Nothing plays until bar 1: the screen shows "Drums in 6.2 s", then counts the last bar 4 3 2 1 on the beat. With YouTube, the video is the clock while it plays and the chart follows it (in Brave within about 6 ms). Sync is kept per chart and per song source.
+
+### Bluetooth and audio delay
+
+Bluetooth speakers and headphones play sound a few hundred ms late, so the notes would hit the line before you hear them. Set **Extra delay** in the **Audio delay** card, or press **Calibrate: tap along to the sound**: Pocket plays steady clicks, you tap the circle (or Space, or anywhere on the screen) on each click as you hear it, and after 14 taps it shows the delay it measured. **Use** saves it. The ring flashes when each click should reach you with the delay set now, so you can check by eye: once it's right, the flash and the click land together. The setting is kept on this device and applies to the drums, the metronome, audio files and YouTube. Taps for sync points take it into account too.
 
 ## Kit map view
 
@@ -73,7 +79,7 @@ With a single kick pedal (the default), kicks that come faster than the gap you 
 
 **Note mapping for this chart** lists every drum sound in the open chart, with how many hits each has. You can send any sound to a different piece or turn it off. Your kit and mappings are saved in the browser.
 
-Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop, [ ] speed, M metronome, `,` `.` nudge sync, T arm (External player), Esc cancel arm.
+Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop, [ ] speed, M metronome, `,` `.` nudge sync, T arm (External player), Esc cancel arm or Sync to song.
 
 ## Code layout
 

@@ -258,3 +258,26 @@ body { overscroll-behavior: none; }
 }
 
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* Sync to song: the way out, over the track */
+.sync-cancel { position: absolute; right: 12px; top: 10px; z-index: 5; background: rgba(27,23,32,.95); }
+.sync-cancel[hidden] { display: none; }
+
+/* Audio delay */
+.lat-row .btn.small { width: 36px; font-size: 18px; padding: 0; }
+.lat-row input { width: 76px; }
+.calib { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(11,10,14,.9);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.calib[hidden] { display: none; }
+.calib-box { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 460px; width: 100%; text-align: center; }
+.calib-box h2 { margin: 0; font: 700 28px/1.1 "Barlow Condensed", sans-serif; color: var(--gold); }
+.calib-msg { margin: 0; color: var(--ink); font-size: 15px; min-height: 2.6em; }
+.calib-pad { position: relative; width: min(60vw, 44vh, 240px); aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--gold); background: rgba(27,23,32,.95);
+  color: var(--ink); cursor: pointer; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+.calib-pad:disabled { cursor: default; opacity: 1; }
+.calib-pad.hit { background: rgba(255,200,90,.25); }
+.calib-ring { position: absolute; inset: 14%; border-radius: 50%; border: 6px solid var(--line); pointer-events: none; }
+.calib-ring.on { border-color: var(--gold); box-shadow: 0 0 24px var(--gold); }
+.calib-count { position: relative; font: 700 26px/1.1 "Barlow Condensed", sans-serif; padding: 0 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
+.calib-res[hidden] { display: none; }
+.calib-res { justify-content: center; }

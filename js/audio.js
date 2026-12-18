@@ -23,6 +23,7 @@
         countInBars: 1, countInEachLoop: false,
         loop: false, loopStart: 0, loopEnd: 0,
         songVol: 0.9, songOffset: 0,   // seconds; song time = chart time + offset
+        avLatency: 0,                  // seconds of extra output delay the browser doesn't report (Bluetooth)
       };
       this.onLoop = null;          // callback(passNumber) when a loop wraps
       this.loopPass = 0;
@@ -209,7 +210,10 @@
     }
 
     // ---------- clock ----------
-    outLatency() { return this.ctx ? (this.ctx.outputLatency || this.ctx.baseLatency || 0) : 0; }
+    // How long sound takes from being scheduled to reaching your ears: what the browser reports, plus the
+    // extra delay you set (Bluetooth speakers and headphones add a lot that browsers often don't report).
+    reportedLatency() { return this.ctx ? (this.ctx.outputLatency || this.ctx.baseLatency || 0) : 0; }
+    outLatency() { return this.ctx ? this.reportedLatency() + (this.opts.avLatency || 0) : 0; }
 
     chartTimeAtCtx(ct) {
       let a = this.anchors[0];
@@ -790,5 +794,31 @@
     return { points: [{ c: beats[first].t, s: songOf(first) }, { c: beats[end].t, s: songOf(end) }], lock, songBpm, chartBpm, phase };
   }
 
-  window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk, fitBeats, tempoFromTaps };
+  // Audio delay calibration. Clicks are scheduled every `interval` seconds from ctx time t0; taps (ctx times)
+  // land when each click is heard. The delay is found from where the taps fall between clicks, so it works
+  // whichever click a tap belongs to, as long as the delay is under 0.9 of an interval (it can be a bit early too).
+  // Returns { delay, sd, n } in seconds (sd: how uneven the taps were), or null with fewer than `min` taps.
+  function fitTapDelay(taps, t0, interval, min = 6) {
+    const I = interval;
+    const wrap = (x) => { x = ((x % I) + I) % I; return x >= I / 2 ? x - I : x; };
+    const ph = taps.filter(Number.isFinite).map(t => t - t0);
+    if (ph.length < min) return null;
+    let sx = 0, sy = 0;
+    for (const p of ph) { const a = 2 * Math.PI * p / I; sx += Math.cos(a); sy += Math.sin(a); }
+    const mean = (Math.atan2(sy, sx) / (2 * Math.PI)) * I;
+    const med = (xs) => { const v = xs.slice().sort((a, b) => a - b), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+    let res = ph.map(p => wrap(p - mean));
+    const c = med(res);
+    // Drop stray taps (more than 120 ms off the rest), then measure again.
+    const kept = res.filter(r => Math.abs(r - c) <= 0.12);
+    if (kept.length < min) return null;
+    res = kept;
+    let delay = mean + med(res);
+    while (delay >= 0.9 * I) delay -= I;
+    while (delay < -0.1 * I) delay += I;
+    const r0 = med(res), sd = Math.sqrt(res.reduce((a, r) => a + (r - r0) * (r - r0), 0) / res.length);
+    return { delay, sd, n: res.length };
+  }
+
+  window.PocketAudio = { Engine, rangeOf, makeWarp, warpOk, fitBeats, tempoFromTaps, fitTapDelay };
 })();
