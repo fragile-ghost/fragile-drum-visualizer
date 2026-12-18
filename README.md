@@ -33,6 +33,7 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 - Metronome (beats, 8ths or 16ths) and a 1 or 2 bar count-in, optionally before every loop.
 - Synthesized drum sounds for the chart, so you can hear the part.
 - **Backing track**: when a MIDI or Guitar Pro file has other instruments (bass, guitars, keys...), Pocket plays them with simple built-in synth sounds so you can play along with the rest of the song. Turn it on or off and set its volume under Sound, Backing track. It follows speed, loops and seeking, and steps aside while a song recording is attached so you hear the real band instead. If the other instruments start before the drums, untick **Skip empty bars at the start** to hear that intro.
+- **Sound sets**: under Sound, Instrument sounds, pick how the backing track and the chart's drums sound. **Rock** (the default, a 6 MB download the first time) uses recorded instrument samples with overdriven guitars through an amp, picked bass and the Power drum kit with some compression. **Rock lite** is the same idea in 1.3 MB. **General MIDI** and **General MIDI lite** play every instrument as the file asks. **Built-in synth** needs no download. **Your own SoundFont** loads any .sf2 file, which Pocket keeps for next time. **Drum sounds** picks the kit (Standard, Room, Power, Jazz, Brush and more, depending on the set) or the built-in synth drums. Sound sets are cached, so they work offline after the first load. The SoundFonts and their licences are in `soundfonts/`.
 - Song sync, with three song sources (Sound, Song source). Each chart remembers its source and its own sync offset for each source. Press `,` or `.` while playing to nudge the offset by 10 ms (Shift for 50).
 - Note speed, beat and bar lines, and a left-handed (mirrored) kit.
 
@@ -79,9 +80,11 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 | File | What it does |
 | --- | --- |
 | `js/midi.js` | Reads standard MIDI files |
+| `js/soundfont.js` | Reads SoundFont (.sf2) files and finds the samples for each instrument and drum |
+| `soundfonts/` | The bundled sound sets (TimGM6mb, GPL v2; SONiVOX, Apache 2.0) and their licences |
 | `js/kit.js` | Kit lanes, colours, the GM drum map, kit presets and fallback rules for missing pieces |
 | `js/chart.js` | Builds the timed chart (notes, bars, beats, sections), Guitar Pro import, demo groove |
-| `js/audio.js` | Playback clock, look-ahead scheduler, metronome, drum synth, song sync |
+| `js/audio.js` | Playback clock, look-ahead scheduler, metronome, drum synth, backing synth, SoundFont playback, song sync |
 | `js/highway.js` | Canvas drawing: kit map view with draggable pads, and the straight-lane highway |
 | `js/timeline.js` | Overview strip with sections, density, loop and playhead |
 | `js/store.js` | Keeps the last chart and each chart's song in IndexedDB across refreshes |

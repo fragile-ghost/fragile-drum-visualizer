@@ -6,15 +6,17 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SCRIPTS = ['js/kit.js', 'js/midi.js', 'js/chart.js', 'js/audio.js', 'js/external.js', 'js/store.js'];
+const SCRIPTS = ['js/kit.js', 'js/soundfont.js', 'js/midi.js', 'js/chart.js', 'js/audio.js', 'js/external.js', 'js/store.js'];
 
 // ---------- fake Web Audio ----------
 class FakeParam {
   constructor(v = 0) { this.value = v; }
-  setValueAtTime() {} linearRampToValueAtTime() {} exponentialRampToValueAtTime() {}
+  setValueAtTime() {} linearRampToValueAtTime() {} exponentialRampToValueAtTime() {} cancelScheduledValues() {} setTargetAtTime() {}
 }
 class FakeNode {
-  constructor(ctx) { this.ctx = ctx; this.gain = new FakeParam(1); this.frequency = new FakeParam(440); this.Q = new FakeParam(1); }
+  constructor(ctx) { this.ctx = ctx; this.gain = new FakeParam(1); this.frequency = new FakeParam(440); this.Q = new FakeParam(1);
+    this.playbackRate = new FakeParam(1); this.pan = new FakeParam(0);
+    this.threshold = new FakeParam(-24); this.ratio = new FakeParam(12); this.attack = new FakeParam(0.003); this.release = new FakeParam(0.25); this.knee = new FakeParam(30); }
   connect(n) { this.dest = n; return n; }
   disconnect() {}
   start(when) { this.startedAt = when; this.ctx.started.push(this); }
@@ -31,7 +33,10 @@ class FakeAudioContext {
   createOscillator() { return new FakeNode(this); }
   createBiquadFilter() { return new FakeNode(this); }
   createBufferSource() { return new FakeNode(this); }
-  createBuffer(ch, len) { const d = new Float32Array(len); return { getChannelData: () => d }; }
+  createBuffer(ch, len, rate) { const d = new Float32Array(len); return { length: len, sampleRate: rate || this.sampleRate, getChannelData: () => d }; }
+  createDynamicsCompressor() { return new FakeNode(this); }
+  createWaveShaper() { return new FakeNode(this); }
+  createStereoPanner() { return new FakeNode(this); }
   createMediaElementSource() { return new FakeNode(this); }
 }
 

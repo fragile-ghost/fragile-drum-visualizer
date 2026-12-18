@@ -234,6 +234,21 @@
         </label>
         <label class="check"><input type="checkbox" id="countEach"> Every loop</label>
       </div>
+      <div class="sub-h">Instrument sounds</div>
+      <label class="grow">Sound set
+        <select id="soundSet">
+          <option value="rock">Rock (6 MB download)</option>
+          <option value="rocklite">Rock lite (1.3 MB download)</option>
+          <option value="gm">General MIDI (6 MB download)</option>
+          <option value="gmlite">General MIDI lite (1.3 MB download)</option>
+          <option value="synth">Built-in synth (no download)</option>
+          <option value="custom">Your own SoundFont (.sf2)</option>
+        </select>
+      </label>
+      <div class="row" id="sfCustomRow" hidden><label class="btn small" for="sfFile">Choose .sf2 file</label><span class="hint" id="sfCustomName"></span></div>
+      <input type="file" id="sfFile" accept=".sf2" hidden>
+      <label class="grow" id="drumKitRow">Drum sounds <select id="drumKit"></select></label>
+      <p class="hint" id="soundInfo"></p>
       <div class="sub-h">Chart drums</div>
       <label class="check"><input type="checkbox" id="drums" checked> Play the chart's drums</label>
       <label class="grow">Drum volume <input type="range" id="drumVol" min="0" max="1" step="0.05" value="0.7"></label>
@@ -314,6 +329,7 @@
 </div>
 
 <script src="js/kit.js"></script>
+<script src="js/soundfont.js"></script>
 <script src="js/midi.js"></script>
 <script src="js/chart.js"></script>
 <script src="js/audio.js"></script>

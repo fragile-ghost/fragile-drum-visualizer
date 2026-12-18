@@ -32,6 +32,117 @@
       this._seekLead = 0.02;      // seconds the song lags after a seek; learned as it plays
       this._seekCheck = false;    // measure the lag at the end of the next hold
       this._timer = null;
+      // SoundFont sounds: { font, rock, kit } or null for the built-in synth. sfDrums: drums use it too.
+      this.sf = null;
+      this.sfDrums = true;
+    }
+
+    // Use a parsed SoundFont (or null for the built-in synth). rock: guitars through an amp, picked bass,
+    // punchier drums. kit: the drum kit's program number in the SoundFont.
+    setSoundFont(font, o = {}) {
+      this.sf = font ? { font, rock: !!o.rock, kit: o.kit || 0 } : null;
+      if (o.drums != null) this.sfDrums = !!o.drums;
+      this._applyStyle();
+    }
+    _applyStyle() {
+      if (!this.ctx || !this.drumComp) return;
+      const rock = !!(this.sf && this.sf.rock), c = this.drumComp;
+      c.threshold.value = rock ? -20 : 0; c.ratio.value = rock ? 4 : 1;
+      c.attack.value = 0.008; c.release.value = 0.12; c.knee.value = rock ? 6 : 0;
+    }
+    // Shared guitar amp for the rock sounds: a soft clipper with the fizz and mud filtered off.
+    _amp() {
+      if (this.ampIn) return this.ampIn;
+      const ctx = this.ctx;
+      const ws = ctx.createWaveShaper();
+      const n = 1024, curve = new Float32Array(n), k = 3.5;
+      for (let i = 0; i < n; i++) { const x = i * 2 / (n - 1) - 1; curve[i] = Math.tanh(k * x) / Math.tanh(k); }
+      ws.curve = curve; ws.oversample = '2x';
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+      const out = ctx.createGain(); out.gain.value = 0.3;
+      ws.connect(hp); hp.connect(lp); lp.connect(out); out.connect(this.backBus);
+      const pre = ctx.createGain(); pre.gain.value = 2.2; pre.connect(ws);
+      this.ampIn = pre;
+      return pre;
+    }
+
+    // Play one key from the SoundFont. dur: seconds until the key is let go (null for a drum hit, which
+    // rings out). Returns false when the SoundFont has nothing for it.
+    _sfNote(when, dur, bank, prog, key, vel, mul, dest, held) {
+      const SF = window.PocketSoundFont, font = this.sf.font, G = SF.G, tc = SF.tc;
+      const zones = font.zonesFor(bank, prog, key, Math.max(1, Math.min(127, vel | 0)));
+      if (!zones.length) return false;
+      const ctx = this.ctx;
+      const drum = dur == null;
+      for (const { sample: s, gens: g } of zones) {
+        const ends = this._voiceEnds.filter(e => e > when);
+        if (ends.length >= MAX_VOICES * (drum ? 1.5 : 1)) { this._voiceEnds = ends; return true; }
+        const buf = font.buffer(ctx, s);
+        const root = g[G.rootKey] >= 0 ? g[G.rootKey] : (s.root > 127 ? 60 : s.root);
+        const cents = (key - root) * g[G.scaleTuning] + (g[G.coarseTune] || 0) * 100 + (g[G.fineTune] || 0) + s.corr;
+        const rate = Math.pow(2, cents / 1200);
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        src.playbackRate.value = rate;
+        const sr = buf.sampleRate, len = buf.length;
+        const off = Math.max(0, Math.min(len - 1, (g[G.startOffs] || 0) + (g[G.startCoarse] || 0) * 32768));
+        const ls = s.loopStart - s.start + (g[G.startLoopOffs] || 0) + (g[G.startLoopCoarse] || 0) * 32768;
+        const le = s.loopEnd - s.start + (g[G.endLoopOffs] || 0) + (g[G.endLoopCoarse] || 0) * 32768;
+        const loop = ((g[G.sampleModes] || 0) & 1) === 1 && le > ls + 8 && le <= len && ls >= 0;
+        if (loop) { src.loop = true; src.loopStart = ls / sr; src.loopEnd = le / sr; }
+        const natural = (len - off) / sr / rate;   // how long the sample lasts unlooped
+        // Envelope (timecents -> seconds; sustain is an attenuation in centibels).
+        const dl = tc(g[G.delayVol]), a = held ? 0.03 : Math.max(0.001, tc(g[G.attackVol])), h = tc(g[G.holdVol]);
+        const dc = tc(g[G.decayVol]), sl = Math.pow(10, -Math.max(0, Math.min(1440, g[G.sustainVol] || 0)) / 200);
+        const rel = Math.min(drum ? 2 : 1.2, Math.max(0.02, tc(g[G.releaseVol])));
+        // SoundFonts made for E-mu cards expect only 40% of their attenuation.
+        const peak = mul * Math.pow(10, -0.4 * Math.max(0, g[G.attenuation] || 0) / 200) * Math.pow(vel / 127, 2);
+        let end;
+        if (drum) end = when + Math.min(loop ? dl + a + h + Math.max(dc, 0.3) : natural, 4);
+        else end = when + Math.min(dur, MAX_NOTE, loop ? Infinity : natural);
+        const stopAt = (drum ? end : end + rel) + 0.02;
+        ends.push(stopAt); this._voiceEnds = ends;
+        const gn = ctx.createGain(), G1 = gn.gain;
+        const t0 = when + dl;
+        G1.setValueAtTime(0, when);
+        if (t0 > when) G1.setValueAtTime(0, t0);
+        if (end <= t0 + a) G1.linearRampToValueAtTime(peak * Math.max(0.05, (end - t0) / a), end);
+        else {
+          G1.linearRampToValueAtTime(held ? peak * sl : peak, t0 + a);
+          if (t0 + a + h < end) G1.setValueAtTime(held ? peak * sl : peak, t0 + a + h);
+          const dStart = t0 + a + h;
+          if (dc > 0 && sl < 0.999 && dStart < end) {
+            const dEnd = Math.min(end, dStart + dc);
+            const k = (dEnd - dStart) / dc;   // share of the decay done before the key is let go
+            G1.exponentialRampToValueAtTime(Math.max(1e-4, peak * Math.pow(Math.max(sl, 1e-4), k)), dEnd);
+            if (end > dEnd) G1.setValueAtTime(Math.max(1e-4, peak * Math.pow(Math.max(sl, 1e-4), k)), end);
+          } else if (dStart < end) G1.setValueAtTime(held ? peak * sl : peak, end);
+        }
+        if (!drum) G1.exponentialRampToValueAtTime(1e-4, end + rel);
+        else if (end < when + natural - 0.01 || loop) G1.linearRampToValueAtTime(0, end);
+        // Exclusive class: a new hit cuts off the last one in its class (closed hi-hat cuts the open one).
+        const ex = g[G.exclusiveClass] || 0;
+        if (ex) {
+          const k = bank + ':' + ex, old = this._excl[k];
+          if (old && old.until > when) {
+            try { old.gain.cancelScheduledValues(when); old.gain.setValueAtTime(old.gain.value, when); old.gain.linearRampToValueAtTime(0, when + 0.03); old.src.stop(when + 0.04); } catch (e) { /* already done */ }
+          }
+          this._excl[k] = { gain: G1, src, until: stopAt };
+        }
+        let node = src;
+        const fc = g[G.initialFc];
+        if (fc < 13000) {
+          const f = ctx.createBiquadFilter(); f.type = 'lowpass';
+          f.frequency.value = Math.min(20000, 8.176 * Math.pow(2, fc / 1200));
+          node.connect(f); node = f;
+        }
+        node.connect(gn);
+        const pan = (g[G.pan] || 0) / 500;
+        if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); gn.connect(p); p.connect(dest); }
+        else gn.connect(dest);
+        src.start(when, off / sr); this._track(src, stopAt);
+      }
+      return true;
     }
 
     ensure() {
@@ -40,7 +151,10 @@
       this.ctx = new AC({ latencyHint: 'interactive' });
       this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination);
       this.metroBus = this.ctx.createGain(); this.metroBus.connect(this.master);
-      this.drumBus = this.ctx.createGain(); this.drumBus.connect(this.master);
+      // Drums go through a compressor, which only squeezes with the rock sounds (for punch).
+      this.drumComp = this.ctx.createDynamicsCompressor(); this.drumComp.connect(this.master);
+      this.drumBus = this.ctx.createGain(); this.drumBus.connect(this.drumComp);
+      this._excl = {};              // SoundFont exclusive classes (an open hi-hat cut off by a closed one)
       this.backBus = this.ctx.createGain(); this.backBus.connect(this.master);
       this.backFx = {};             // one low-pass filter per instrument family, made when first needed
       this._voiceEnds = [];         // end times of backing notes in flight (to cap how many play at once)
@@ -50,6 +164,7 @@
       const ch = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
       this.applyVolumes();
+      this._applyStyle();
       if (this.song && !this.songGain) this._wireSong();
       return this.ctx;
     }
@@ -337,12 +452,26 @@
       for (const n of this.live) { try { n.stop(); } catch (e) { /* already stopped */ } }
       this.live.clear();
       this._voiceEnds = [];
+      this._excl = {};
       this._resumeHeld = true;
     }
 
     // One backing note: a simple synth voice shaped like the note's General MIDI instrument family.
     // held: the note started before this point (after a seek), so it comes in softly with no attack.
     _voice(when, dur, n, held) {
+      if (this.sf) {
+        if (((n.prog | 0) >> 3) === 15) return;   // sound effects: skipped
+        let prog = n.prog | 0, dest = this.backBus;
+        if (this.sf.rock) {
+          // Rock: clean electric guitars get overdrive, fingered or fretless bass gets a pick, and the
+          // driven guitars go through the amp.
+          if (prog >= 26 && prog <= 28) prog = 29;
+          else if (prog === 32 || prog === 33 || prog === 35) prog = 34;
+          if (prog === 29 || prog === 30) dest = this._amp();
+        }
+        const mul = 0.55 * Math.min(1, (n.vol == null ? 100 : n.vol) / 100);
+        if (this._sfNote(when, Math.max(0.04, dur), 0, prog, n.key, n.vel, mul, dest, held)) return;
+      }
       const v = voiceFor(n.prog);
       if (!v) return;
       const ctx = this.ctx;
@@ -422,6 +551,10 @@
     }
 
     _drum(when, n) {
+      if (this.sf && this.sfDrums && n.key != null) {
+        const vel = Math.max(20, n.vel) * (n.optional ? 0.6 : 1);
+        if (this._sfNote(when, null, 128, this.sf.kit, n.key, vel, 1.4, this.drumBus, false)) return;
+      }
       const v = Math.max(0.15, n.vel / 127) * (n.optional ? 0.45 : 1);
       switch (n.lane) {
         case 'kick': this._tone(when, 140, 45, 0.32, 1.1 * v); this._noise(when, 0.012, 1500, 0, 0.25 * v); break;

@@ -14,7 +14,7 @@
   const S = load(KEY, {
     speed: 100, trainer: false, trainStep: 5, trainMax: 100,
     metro: true, metroVol: 0.6, metroSub: 1, countIn: 1, countEach: false,
-    drums: true, drumVol: 0.7, backing: true, backingVol: 0.6, songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
+    drums: true, drumVol: 0.7, backing: true, backingVol: 0.6, sound: 'rock', drumKit: 'auto', songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
     tapLat: 30, ytShow: true,
   });
   const offsets = load(OFFKEY, {});
@@ -718,6 +718,92 @@
     info.textContent = `${parts} other part${parts > 1 ? 's' : ''} in this file${S.backing ? '' : ' (off)'}.`;
     info.className = 'hint';
   }
+  // ---------- instrument sounds (SoundFonts) ----------
+  // Each sound set is a SoundFont file plus a style. rock: overdriven guitars through an amp, picked bass,
+  // compressed drums. kit: the drum kit used unless you pick another (16 is the GM "Power" rock kit).
+  const TIM = 'soundfonts/TimGM6mb.sf2', SONIVOX = 'soundfonts/sonivox.sf2';
+  const SOUNDS = {
+    rock: { file: TIM, rock: true, kit: 16, label: 'Rock' },
+    rocklite: { file: SONIVOX, rock: true, kit: 8, label: 'Rock lite' },
+    gm: { file: TIM, rock: false, kit: 0, label: 'General MIDI' },
+    gmlite: { file: SONIVOX, rock: false, kit: 0, label: 'General MIDI lite' },
+    custom: { custom: true, rock: false, kit: 0, label: 'your SoundFont' },
+    synth: null,
+  };
+  const fonts = {};   // file -> Promise<SoundFont>
+  let soundTok = 0;
+  function getFont(set) {
+    if (set.custom) {
+      return Store.get('soundfont').then((rec) => {
+        if (!rec || !rec.bytes) return null;
+        const key = 'custom:' + rec.name + ':' + rec.bytes.byteLength;
+        if (!fonts[key]) fonts[key] = Promise.resolve().then(() => Object.assign(window.PocketSoundFont.parseSf2(new Uint8Array(rec.bytes)), { fileName: rec.name }));
+        return fonts[key];
+      });
+    }
+    if (!fonts[set.file]) {
+      fonts[set.file] = fetch(set.file).then((r) => { if (!r.ok) throw new Error('download failed (' + r.status + ')'); return r.arrayBuffer(); })
+        .then((b) => window.PocketSoundFont.parseSf2(b))
+        .catch((e) => { delete fonts[set.file]; throw e; });
+    }
+    return fonts[set.file];
+  }
+  function soundInfo(t, warn) { const el = $('soundInfo'); el.textContent = t || ''; el.className = 'hint' + (warn ? ' warn' : ''); }
+  function kitOptions(font, auto) {
+    const sel = $('drumKit'); sel.innerHTML = '';
+    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+    const autoKit = font && font.kits.find(k => k.prog === auto);
+    if (font) add('auto', `Match the sound set${autoKit ? ` (${autoKit.name})` : ''}`);
+    if (font) for (const k of font.kits) add(String(k.prog), `${k.name} kit`);
+    add('synth', 'Built-in synth drums');
+    const want = String(S.drumKit);
+    sel.value = Array.from(sel.options).some(o => o.value === want) ? want : (font ? 'auto' : 'synth');
+  }
+  async function applySound() {
+    const tok = ++soundTok;
+    const set = SOUNDS[S.sound];
+    $('soundSet').value = S.sound;
+    $('sfCustomRow').hidden = S.sound !== 'custom';
+    if (!set) { engine.setSoundFont(null); kitOptions(null); soundInfo('Simple built-in synth sounds, with no download.'); return; }
+    let font = null;
+    soundInfo(`Loading ${set.label} sounds…`);
+    try { font = await getFont(set); }
+    catch (e) {
+      if (tok !== soundTok) return;
+      console.error('Pocket: sound set failed to load', e);
+      engine.setSoundFont(null); kitOptions(null);
+      soundInfo(location.protocol === 'file:'
+        ? `Couldn't load the ${set.label} sounds when Pocket is opened straight from the folder. Double-click start.bat instead. Using the built-in synth for now.`
+        : `Couldn't load the ${set.label} sounds (${e.message || e}). Using the built-in synth for now; it will try again next time.`, true);
+      return;
+    }
+    if (tok !== soundTok) return;
+    if (!font) { engine.setSoundFont(null); kitOptions(null); $('sfCustomName').textContent = ''; soundInfo('Choose a SoundFont (.sf2) file. Until then the built-in synth plays.', true); return; }
+    const auto = font.kits.some(k => k.prog === set.kit) ? set.kit : (font.kits[0] ? font.kits[0].prog : 0);
+    kitOptions(font, auto);
+    const k = $('drumKit').value;
+    engine.setSoundFont(font, { rock: set.rock, kit: k === 'auto' || k === 'synth' ? auto : +k, drums: k !== 'synth' });
+    if (set.custom) $('sfCustomName').textContent = font.fileName || '';
+    soundInfo(set.custom ? `Playing with ${font.name}.` : `${set.label} sounds ready${set.rock ? ': overdriven guitars, picked bass and a punchier kit' : ''}.`);
+  }
+  async function openSoundFont(file) {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      window.PocketSoundFont.parseSf2(bytes);   // check it before keeping it
+      const ok = await Store.put('soundfont', { name: file.name, bytes });
+      if (!ok) warnOnce('sf2', "This browser won't keep the SoundFont after a refresh (storage is off or full).");
+      Object.keys(fonts).filter(k => k.startsWith('custom:')).forEach(k => delete fonts[k]);
+      if (!ok) fonts['custom:' + file.name + ':' + bytes.byteLength] = Promise.resolve(Object.assign(window.PocketSoundFont.parseSf2(bytes), { fileName: file.name }));
+      S.sound = 'custom'; persist();
+      await applySound();
+      toast(`Loaded ${file.name}`);
+    } catch (e) {
+      console.error(e);
+      toast(`Couldn't open ${file.name}: ${e.message || e}`, true);
+    }
+  }
+
   function songReady() { return isExt() || (isYt() ? !!yt.ready && !yt.error : !!engine.song); }
   function openWiz() {
     if (!st.chart) return;
@@ -949,6 +1035,13 @@
     bindCheck('beats', 'beats', () => { hw.showBeats = S.beats; });
     bindCheck('mirror', 'mirror', () => { hw.mirror = S.mirror; hw.setLanes(K.pieces); });
     bindKit();
+    $('soundSet').addEventListener('change', (e) => {
+      S.sound = e.target.value; persist(); applySound();
+      if (S.sound === 'custom' && $('sfCustomName').textContent === '') $('sfFile').click();
+    });
+    $('drumKit').addEventListener('change', (e) => { S.drumKit = e.target.value; persist(); applySound(); });
+    $('sfFile').addEventListener('change', (e) => { openSoundFont(e.target.files[0]); e.target.value = ''; });
+    applySound();
     // Kit map view and pad arranging
     hw.layout = K.layout || {};
     const setArr = (on) => {
