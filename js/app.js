@@ -384,7 +384,25 @@
     b.textContent = engine.playing ? '❚❚' : st.armed ? '✕' : '▶';
     b.classList.toggle('on', engine.playing);
     b.setAttribute('aria-label', engine.playing ? 'Pause' : st.armed ? 'Cancel arm' : isExt() ? 'Arm' : 'Play');
+    keepAwake(engine.playing);
   }
+
+  // ---------- phone helpers ----------
+  // Keep the screen on while playing, so a phone on a music stand doesn't sleep mid-groove.
+  let wakeLock = null, wantAwake = false;
+  async function keepAwake(on) {
+    wantAwake = on;
+    if (!('wakeLock' in navigator)) return;
+    try {
+      if (on && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+      else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+    } catch (e) { wakeLock = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(true); });
+  // iPhone: play through the silent switch, like a music app does.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  // Phone file pickers grey out .mid and Guitar Pro files they don't recognise, so let any file be picked there.
+  if (window.matchMedia && matchMedia('(pointer: coarse)').matches) $('chartFile').removeAttribute('accept');
   function stepBar(d) {
     const c = st.chart; if (!c) return;
     const now = engine.now();
@@ -889,6 +907,7 @@
       $('arrange').textContent = hw.arranging ? 'Done arranging' : 'Arrange pads';
       $('arrange2').textContent = $('arrange').textContent;
       $('arrangeTip').classList.toggle('show', hw.arranging);
+      $('hw').classList.toggle('arranging', hw.arranging);
     };
     const setMode = (m) => {
       hw.mode = m; S.viewMode = m; persist();
@@ -951,7 +970,7 @@
     $('tapPad').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (st.guide && engine.playing) guidePoint(e); });
     // Settings panel: open by default on wide screens, closed on phones so the track shows.
     const setPanel = (on) => { document.body.classList.toggle('panel-off', !on); $('panelBtn').setAttribute('aria-expanded', String(on)); };
-    setPanel(window.innerWidth > 760);
+    setPanel(window.innerWidth > 760 && window.innerHeight > 560);   // phones held sideways start closed too
     $('panelBtn').addEventListener('click', () => setPanel(document.body.classList.contains('panel-off')));
     // The panel sits between the header and the transport, whatever their height.
     const fitPanel = () => { const a = $('app').style; a.setProperty('--topH', $('app').querySelector('.top').offsetHeight + 'px'); a.setProperty('--footH', $('app').querySelector('.transport').offsetHeight + 'px'); };

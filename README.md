@@ -10,6 +10,15 @@ To play along with YouTube videos, double-click `start.bat` instead. It serves t
 
 Pocket remembers your session across a refresh: the last chart (and which drum part), each chart's song audio file (up to 50 MB), its YouTube link or external-player setup, the loop, the bar you were on, the speed, your kit and pad layout, and every other setting. Charts and songs are kept in the browser's IndexedDB, settings in localStorage. **Load demo** in the header goes back to the built-in groove.
 
+## On your phone
+
+Pocket runs on GitHub Pages, so you can open it in your phone's browser. To install it like an app:
+
+- **iPhone (Safari):** tap Share, then **Add to Home Screen**.
+- **Android (Chrome):** tap the ⋮ menu, then **Add to Home screen** or **Install app**.
+
+On a phone the header shrinks to one row and the settings panel starts closed, so the track gets the screen. Tap **Settings** to open it. Sideways, the timeline sits beside the play buttons. The screen stays on while a chart plays, and once opened the app works offline (YouTube still needs a connection). On iPhone, sound plays even with the silent switch on (iOS 16.4 or newer). Keep chart and song files in your Files app (or Downloads on Android) to open them.
+
 ## Charts it opens
 
 - **MIDI** (`.mid`, `.midi`): drums are read from channel 10 using the General MIDI drum map. If a file has no channel 10, the busiest channel is used and you can switch channels under View, Drum part. Marker events become sections.
@@ -78,6 +87,7 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 | `js/external.js` | YouTube player sync (IFrame Player API) and time helpers for External player mode |
 | `start.bat`, `serve.py`, `serve.ps1` | Serve the folder on localhost so YouTube embeds play |
 | `js/app.js` | UI wiring and saved settings |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline cache and home-screen install. Bump `VERSION` in `sw.js` when you change app files, so phones pick up the update |
 | `vendor/alphaTab.min.js` | alphaTab 1.9.0 (MPL-2.0), used only to read Guitar Pro and MusicXML files |
 
 ## Ideas for next steps
@@ -88,3 +98,7 @@ Keys: Space play or pause, ← → bar back or forward, Home loop start, L loop,
 ## If something goes wrong
 
 If Pocket's own code hits an error, a red bar at the bottom shows the error text (send that along when you report it) and offers **Clear saved data and reload**, in case saved settings are what trips it. A failure in one part, such as the YouTube player, no longer stops the notes from moving.
+
+## Made with Claude
+
+This app was made with Claude, an AI model by Anthropic. The phone layout, home-screen install and GitHub Pages setup were built with Claude Opus 5.5 (`claude-opus-5-5`).

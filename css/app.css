@@ -59,9 +59,10 @@ body.focus .yt-box { width: 220px !important; height: 146px !important; opacity:
 .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 10px; background: rgba(27,23,32,.95); border: 1px solid var(--line); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; }
 .toast.show { opacity: 1; }
 .toast.err { border-color: var(--accent); }
-.arrange { position: absolute; right: 12px; top: 12px; background: rgba(27,23,32,.85); }
+.arrange { position: absolute; right: 12px; top: calc(var(--topH) + 10px); background: rgba(27,23,32,.85); }
+body:not(.panel-off) .arrange { right: calc(var(--panelW) + 12px); }
 .arrange.on { background: var(--sky); color: #06131c; border-color: var(--sky); }
-.arrange-tip { position: absolute; left: 12px; right: 140px; top: 12px; font-size: 14px; color: var(--sky); display: none; }
+.arrange-tip { position: absolute; left: 12px; right: 140px; top: calc(var(--topH) + 14px); font-size: 14px; color: var(--sky); display: none; }
 .arrange-tip.show { display: block; }
 .drop { position: absolute; inset: 12px; border: 2px dashed var(--sky); border-radius: 18px; display: none; align-items: center; justify-content: center; background: rgba(11,10,14,.8); font: 600 22px "Barlow Condensed", sans-serif; text-align: center; padding: 20px; }
 .drop.show { display: flex; }
@@ -193,4 +194,57 @@ input.bad { border-color: var(--accent); }
   .timeline { height: 48px; }
   .big-play { width: 80px; height: 80px; }
 }
+/* ---------- Phones ---------- */
+.wide-only { margin-left: -2px; }
+#hw.arranging { touch-action: none; }
+button, .btn, .chip, label, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+body { overscroll-behavior: none; }
+/* Keep clear of the notch and the home bar when installed full screen */
+.top { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.transport { padding-bottom: max(12px, env(safe-area-inset-bottom)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+.panel { padding-right: max(12px, env(safe-area-inset-right)); }
+
+@media (max-width: 760px) {
+  /* One compact header row: logo, buttons; the song title on a short line under it */
+  .top { padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top)); gap: 6px 8px; }
+  .brand { font-size: 0; gap: 0; }
+  .logo { width: 24px; height: 24px; }
+  .actions { flex: 1; flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }
+  .actions .btn { min-height: 36px; padding: 0 9px; font-size: 14px; }
+  .wide-only { display: none; }
+  .song-title { font-size: 16px; }
+  .song-meta { display: none; }
+  .transport { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 370px) {
+  .actions .btn { padding: 0 7px; font-size: 13px; }
+  .controls .btn.icon { width: 40px; }
+  .btn.play { width: 54px; height: 54px; }
+}
+/* Phone held sideways: very little height, so slim the header and put the timeline beside the buttons */
+@media (max-height: 500px) and (orientation: landscape) {
+  .top { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+  .brand { font-size: 0; gap: 0; }
+  .song-meta { display: none; }
+  .actions .btn { min-height: 34px; padding: 0 10px; }
+  .wide-only { display: none; }
+  .transport { flex-direction: row; align-items: center; padding-top: 4px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .controls { flex-wrap: nowrap; flex: none; }
+  .readout { display: none; }
+  .btn.play { width: 46px; height: 46px; font-size: 18px; }
+  .controls .btn.icon { width: 40px; min-height: 36px; }
+  .timeline { flex: 1; width: auto; height: 42px; }
+  .big-play { width: 72px; height: 72px; font-size: 28px; }
+}
+/* Touch screens: bigger targets, and no keyboard help */
+@media (pointer: coarse) {
+  .btn.small { min-height: 40px; padding: 0 12px; font-size: 14px; }
+  label.check { min-height: 40px; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  input[type=number], select { min-height: 40px; }
+  input[type=range] { height: 32px; }
+  .chip { min-height: 38px; padding: 0 14px; }
+  .keys { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
