@@ -14,7 +14,7 @@
   const S = load(KEY, {
     speed: 100, trainer: false, trainStep: 5, trainMax: 100,
     metro: true, metroVol: 0.6, metroSub: 1, countIn: 1, countEach: false,
-    drums: true, drumVol: 0.7, songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
+    drums: true, drumVol: 0.7, backing: true, backingVol: 0.6, songVol: 0.9, noteSpeed: 2.2, beats: true, mirror: false,
     tapLat: 30, ytShow: true,
   });
   const offsets = load(OFFKEY, {});
@@ -95,6 +95,7 @@
       warnOnce('restore', "Couldn't restore your saved setup for this chart, so it starts fresh.");
     }
     updateBpm();
+    backingUI();
     songForChart(chart.title).catch((e) => console.error('Pocket: song restore failed', e));
     if (wasPlaying) togglePlay();
   }
@@ -698,6 +699,20 @@
   function onP(e) { if (st.guide) guidePoint(e); else addPoint(e); }
 
   // ---------- Sync to song: the simple path (the panel's Advanced holds the details) ----------
+  // A recording is attached to this chart (audio file, YouTube video or an external player).
+  function songAttached() { return isExt() || (isYt() && !!yt.videoId) || (st.mode === 'file' && !!engine.song); }
+  // Backing track: the chart's other instruments. Tells you what's in it and why it might be quiet.
+  function backingUI() {
+    const c = st.chart, info = $('backingInfo');
+    const B = (c && c.backing) || [];
+    $('backingVolRow').hidden = !B.length || !S.backing;
+    if (!c) { info.textContent = ''; return; }
+    if (!B.length) { info.textContent = c.format === 'Demo' || !st.file ? 'Open a MIDI or Guitar Pro file with other instruments to hear them here.' : 'This file has only drums, so there is no backing to play.'; info.className = 'hint'; return; }
+    const parts = new Set(B.map(n => n.ch)).size;
+    if (S.backing && songAttached()) { info.textContent = `Paused while a song recording is attached, so you hear the real band instead. Remove the song to hear the file's ${parts} other part${parts > 1 ? 's' : ''}.`; info.className = 'hint warn'; return; }
+    info.textContent = `${parts} other part${parts > 1 ? 's' : ''} in this file${S.backing ? '' : ' (off)'}.`;
+    info.className = 'hint';
+  }
   function songReady() { return isExt() || (isYt() ? !!yt.ready && !yt.error : !!engine.song); }
   function openWiz() {
     if (!st.chart) return;
@@ -922,6 +937,8 @@
     bindCheck('countEach', 'countEach', () => { engine.opts.countInEachLoop = S.countEach; });
     bindCheck('drums', 'drums', () => { engine.opts.drums = S.drums; engine.applyVolumes(); });
     bindVal('drumVol', 'drumVol', () => { engine.opts.drumVol = S.drumVol; engine.applyVolumes(); });
+    bindCheck('backing', 'backing', () => { engine.opts.backing = S.backing; engine._resumeHeld = true; engine.applyVolumes(); backingUI(); });
+    bindVal('backingVol', 'backingVol', () => { engine.opts.backingVol = S.backingVol; engine.applyVolumes(); });
     bindVal('songVol', 'songVol', () => { engine.opts.songVol = S.songVol; engine.applyVolumes(); yt.setVolume(Math.min(1, S.songVol) * 100); });
     bindVal('noteSpeed', 'noteSpeed', () => { hw.lookahead = 4.8 - S.noteSpeed; });
     bindCheck('beats', 'beats', () => { hw.showBeats = S.beats; });
@@ -1077,6 +1094,7 @@
       engine.pause(); engine.pausedAt = c.duration; syncPlayBtn(); t = c.duration;
     }
     leadSync();
+    if (songAttached() !== engine.opts.backingHold) { engine.setBackingHold(songAttached()); backingUI(); }
     guard('song sync', () => engine.syncSong(st.mode === 'file'));
     if (isYt()) guard('YouTube sync', () => yt.sync(engine));
     // External player: the song clock started at your tap runs in real time; the chart follows it through the map.

@@ -43,7 +43,14 @@
       n.ghost = n.vel < 45 || n.vel <= med - 35;
       n.accent = n.vel >= 100 && n.vel >= med + 18;
     }
-    const lastTick = src.notes.length ? src.notes[src.notes.length - 1].tick : 0;
+    // The other instruments (a backing track to play along with): [{ t, end, key, vel, prog, ch }].
+    const backing = (src.backing || []).map(n => ({
+      t: tm.toSec(n.tick), end: tm.toSec(n.tick + Math.max(1, n.dur || 0)), key: n.key, vel: n.vel, prog: n.prog || 0, ch: n.ch, vol: n.vol == null ? 100 : n.vol,
+    }));
+    backing.sort((a, b) => a.t - b.t || a.key - b.key);
+    let lastTick = src.notes.length ? src.notes[src.notes.length - 1].tick : 0;
+    // The song can carry on after the drums stop (an outro): keep its bars so the backing plays to the end.
+    for (const n of src.backing || []) lastTick = Math.max(lastTick, n.tick);
 
     // Bars: from explicit list (Guitar Pro, repeats unrolled) or from time signatures (MIDI).
     let rawBars = src.bars && src.bars.length ? src.bars.slice() : null;
@@ -93,12 +100,13 @@
       sections[s].endBar = s + 1 < sections.length ? sections[s + 1].bar - 1 : bars.length - 1;
     }
     const last = bars[bars.length - 1];
-    const duration = Math.max(last.end, raw.length ? raw[raw.length - 1].t + 0.5 : 0);
+    let duration = Math.max(last.end, raw.length ? raw[raw.length - 1].t + 0.5 : 0);
+    for (const n of backing) duration = Math.max(duration, Math.min(n.end, last.end + 4));
 
     const chart = {
       title: src.title || 'Untitled',
       format: src.format || 'MIDI',
-      raw, notes: [], bars, beats, sections, duration, unmapped: 0, moved: 0, optional: 0, division: src.division,
+      raw, notes: [], backing, bars, beats, sections, duration, unmapped: 0, moved: 0, optional: 0, division: src.division,
       startBpm: tm.bpmAtTick(0),
       bpmAt(t) { return barAt(bars, t).bpm; },
       barAt(t) { return barAt(bars, t); },
@@ -130,6 +138,7 @@
     for (const b of bars) if (b.section) sections.push({ name: b.section, bar: b.i, t: b.t });
     for (let j = 0; j < sections.length; j++) sections[j].endBar = j + 1 < sections.length ? sections[j + 1].bar - 1 : bars.length - 1;
     for (const n of chart.raw) n.t -= sec;
+    for (const n of chart.backing || []) { n.t -= sec; n.end -= sec; }
     for (const n of chart.notes) n.t -= sec;
     Object.assign(chart, {
       bars, beats, sections, duration: chart.duration - sec, startBpm: bars[0].bpm,
@@ -236,6 +245,22 @@
     return best;
   }
 
+  // Every note outside the drum part, with the instrument (GM program) and channel volume in force when it starts.
+  // Channel 10 is always percussion, so it never goes into the backing.
+  function backingNotes(midi, skip) {
+    const progs = midi.programs || [], vols = midi.volumes || [];
+    const out = [];
+    const prog = new Array(16).fill(0), vol = new Array(16).fill(100);
+    let pi = 0, vi = 0;
+    for (const n of midi.notes) {   // notes are sorted by tick
+      while (pi < progs.length && progs[pi].tick <= n.tick) { prog[progs[pi].ch] = progs[pi].prog; pi++; }
+      while (vi < vols.length && vols[vi].tick <= n.tick) { vol[vols[vi].ch] = vols[vi].val; vi++; }
+      if (n.ch === 9 || skip(n)) continue;
+      out.push({ tick: n.tick, dur: n.dur, ch: n.ch, key: n.key, vel: n.vel, prog: prog[n.ch], vol: vol[n.ch] });
+    }
+    return out;
+  }
+
   function fromMidiBytes(bytes, title, channel) {
     const midi = window.PocketMidi.readMidi(bytes);
     const chans = channelsIn(midi);
@@ -247,6 +272,7 @@
     const chart = buildChart({
       title, format: 'MIDI', division: midi.division, tempos: midi.tempos, timeSigs: midi.timeSigs, markers: midi.markers,
       notes: midi.notes.filter(n => n.ch === ch),
+      backing: backingNotes(midi, n => n.ch === ch),
     });
     return { chart, sources: chans.map(c => ({ value: c.ch, label: `Channel ${c.ch + 1}${c.ch === 9 ? ' (drums)' : ''} · ${c.count} notes` })), selected: ch };
   }
@@ -291,10 +317,21 @@
       if (n > 1) b.section = `${b.section} (${n})`;
     }
 
+    // The other tracks as a backing track: generate again with every track on its own channels.
+    let backing = [];
+    try {
+      const mf2 = new at.midi.MidiFile();
+      const h2 = new at.midi.AlphaSynthMidiFileHandler(mf2, true);
+      new at.midi.MidiFileGenerator(score, settings, h2).generate();
+      const full = window.PocketMidi.readMidi(mf2.toBinary());
+      const d = (h2.tickShift || 0) - shift;
+      backing = backingNotes(full, n => chans.has(n.ch)).map(n => Object.assign(n, { tick: n.tick - d }));
+    } catch (e) { backing = []; }
+
     const title = [score.artist, score.title].filter(Boolean).join(' – ') || fileTitle;
     const chart = buildChart({
       title, format: 'Guitar Pro', division: midi.division, tempos: midi.tempos, timeSigs: midi.timeSigs, markers: [],
-      notes: midi.notes.filter(n => chans.has(n.ch)), bars,
+      notes: midi.notes.filter(n => chans.has(n.ch)), bars, backing,
     });
     return {
       chart,

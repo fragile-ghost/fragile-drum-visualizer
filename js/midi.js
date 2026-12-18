@@ -18,7 +18,8 @@
     if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
     if (!division) throw new Error('This MIDI file is damaged (its timing is missing).');
 
-    const out = { format, division, notes: [], tempos: [], timeSigs: [], markers: [], trackNames: [] };
+    // programs / volumes: per-channel instrument and volume changes, for playing the other parts as a backing track.
+    const out = { format, division, notes: [], tempos: [], timeSigs: [], markers: [], trackNames: [], programs: [], volumes: [] };
 
     for (let t = 0; t < ntrks && p < d.length; t++) {
       // Skip unknown chunks
@@ -27,6 +28,11 @@
       // A damaged length can claim more data than the file has; never read past the end.
       const end = Math.min(p + len, d.length);
       let tick = 0, status = 0, runStatus = 0;
+      const held = new Map();   // ch*128+key -> notes still sounding (for note lengths)
+      const noteOff = (ch, key) => {
+        const q = held.get(ch * 128 + key);
+        if (q && q.length) { const n = q.shift(); n.dur = Math.max(0, tick - n.tick); }
+      };
       while (p < end) {
         tick += vlq();
         let b = d[p];
@@ -48,22 +54,40 @@
           const sl = vlq(); p += sl; status = runStatus;
         } else if (type === 0x90) {
           const key = d[p++], vel = d[p++];
-          if (vel > 0) out.notes.push({ tick, ch, key, vel, track: t });
-        } else if (type === 0x80 || type === 0xa0 || type === 0xb0 || type === 0xe0) {
+          if (vel > 0) {
+            const n = { tick, ch, key, vel, track: t, dur: null };
+            out.notes.push(n);
+            const k = ch * 128 + key;
+            if (!held.has(k)) held.set(k, []);
+            held.get(k).push(n);
+          } else noteOff(ch, key);
+        } else if (type === 0x80) {
+          const key = d[p++]; p++;
+          noteOff(ch, key);
+        } else if (type === 0xb0) {
+          const cc = d[p++], val = d[p++];
+          if (cc === 7) out.volumes.push({ tick, ch, val });
+        } else if (type === 0xa0 || type === 0xe0) {
           p += 2;
-        } else if (type === 0xc0 || type === 0xd0) {
+        } else if (type === 0xc0) {
+          out.programs.push({ tick, ch, prog: d[p++] & 0x7f });
+        } else if (type === 0xd0) {
           p += 1;
         } else {
           // Corrupt data: bail out of this track
           p = end;
         }
       }
+      // Notes never released play to the end of their track.
+      for (const q of held.values()) for (const n of q) n.dur = Math.max(0, tick - n.tick);
       p = end;
     }
     out.notes.sort((a, b) => a.tick - b.tick || a.key - b.key);
     out.tempos.sort((a, b) => a.tick - b.tick);
     out.timeSigs.sort((a, b) => a.tick - b.tick);
     out.markers.sort((a, b) => a.tick - b.tick);
+    out.programs.sort((a, b) => a.tick - b.tick);
+    out.volumes.sort((a, b) => a.tick - b.tick);
     return out;
   }
 

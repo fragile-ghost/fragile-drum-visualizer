@@ -18,6 +18,8 @@
       this.opts = {
         metronome: true, metroVol: 0.6, metroSub: 1,
         drums: true, drumVol: 0.7,
+        backing: true, backingVol: 0.6,   // the MIDI file's other instruments
+        backingHold: false,               // true while a recording is attached: the real song plays instead
         countInBars: 1, countInEachLoop: false,
         loop: false, loopStart: 0, loopEnd: 0,
         songVol: 0.9, songOffset: 0,   // seconds; song time = chart time + offset
@@ -39,6 +41,9 @@
       this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination);
       this.metroBus = this.ctx.createGain(); this.metroBus.connect(this.master);
       this.drumBus = this.ctx.createGain(); this.drumBus.connect(this.master);
+      this.backBus = this.ctx.createGain(); this.backBus.connect(this.master);
+      this.backFx = {};             // one low-pass filter per instrument family, made when first needed
+      this._voiceEnds = [];         // end times of backing notes in flight (to cap how many play at once)
       // Shared noise buffer for cymbals and snares
       const len = this.ctx.sampleRate * 2;
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -53,8 +58,19 @@
       if (!this.ctx) return;
       this.metroBus.gain.value = this.opts.metronome ? this.opts.metroVol : 0;
       this.drumBus.gain.value = this.opts.drums ? this.opts.drumVol : 0;
+      this.backBus.gain.value = this._backingOn() ? this.opts.backingVol : 0;
       if (this.songGain) this.songGain.gain.value = this.opts.songVol;
       else if (this.song) this.song.volume = Math.min(1, this.opts.songVol);
+    }
+
+    _backingOn() { return !!(this.opts.backing && !this.opts.backingHold && this.chart && this.chart.backing && this.chart.backing.length); }
+    // A recording is attached (or not): its own instruments play, so the MIDI backing steps aside.
+    setBackingHold(v) {
+      v = !!v;
+      if (v === this.opts.backingHold) return;
+      this.opts.backingHold = v;
+      this._resumeHeld = true;
+      this.applyVolumes();
     }
 
     // ---------- song audio ----------
@@ -249,6 +265,7 @@
         const ci = o.countInEachLoop ? this._countInFor(o.loopStart) : null;
         const start = ci ? ci.from : o.loopStart;
         this.anchors.push({ ctx: wrapCtx, chart: start, countIn: ci, rate: this.rate });
+        this._resumeHeld = true;   // notes held across the loop start come back in on the next pass
         if (this.anchors.length > 6) this.anchors.splice(0, this.anchors.length - 6);
         this.cursor = start;
       }
@@ -295,6 +312,20 @@
       }
       // Drum sounds
       if (this.opts.drums) for (const n of rangeOf(c.notes, from, to)) this._drum(at(n.t), n);
+      // Backing track: the MIDI file's other instruments.
+      if (this._backingOn()) {
+        const o = this.opts, B = c.backing;
+        const endOf = (n) => (o.loop && o.loopEnd > o.loopStart && n.t < o.loopEnd ? Math.min(n.end, o.loopEnd) : n.end);
+        // After a start, seek or speed change, notes that began earlier and are still held come back in.
+        if (this._resumeHeld) {
+          for (let i = firstIndex(B, from - MAX_NOTE), stop = firstIndex(B, from); i < stop; i++) {
+            const n = B[i], e = endOf(n);
+            if (e - from > 0.12) this._voice(at(from), (e - from) / anchor.rate, n, true);
+          }
+        }
+        for (const n of rangeOf(B, from, to)) this._voice(at(n.t), (endOf(n) - n.t) / anchor.rate, n);
+      }
+      this._resumeHeld = false;
     }
 
     _track(node, stopAt) {
@@ -305,6 +336,50 @@
     _stopLive() {
       for (const n of this.live) { try { n.stop(); } catch (e) { /* already stopped */ } }
       this.live.clear();
+      this._voiceEnds = [];
+      this._resumeHeld = true;
+    }
+
+    // One backing note: a simple synth voice shaped like the note's General MIDI instrument family.
+    // held: the note started before this point (after a seek), so it comes in softly with no attack.
+    _voice(when, dur, n, held) {
+      const v = voiceFor(n.prog);
+      if (!v) return;
+      const ctx = this.ctx;
+      dur = Math.min(Math.max(dur, 0.04), MAX_NOTE);
+      const ends = this._voiceEnds.filter(e => e > when);
+      if (ends.length >= MAX_VOICES) { this._voiceEnds = ends; return; }   // too many at once: drop it (keeps phones smooth)
+      const end = when + dur, stopAt = end + v.r + 0.02;
+      ends.push(stopAt); this._voiceEnds = ends;
+      let fx = this.backFx[v.name];
+      if (!fx) {
+        fx = this.backFx[v.name] = ctx.createBiquadFilter();
+        fx.type = 'lowpass'; fx.frequency.value = v.cut; fx.Q.value = 0.7;
+        fx.connect(this.backBus);
+      }
+      const peak = 0.2 * v.gain * Math.pow(Math.max(1, n.vel) / 127, 1.4) * Math.min(1, (n.vol == null ? 100 : n.vol) / 100);
+      const g = ctx.createGain();
+      const a = held ? 0.03 : v.a;
+      const sus = Math.max(1e-4, peak * v.s);
+      g.gain.setValueAtTime(0, when);
+      if (dur <= a) {
+        g.gain.linearRampToValueAtTime(peak * dur / a, end);
+      } else {
+        g.gain.linearRampToValueAtTime(held ? sus : peak, when + a);
+        // Decay toward the sustain level; a short note is released part way down.
+        const dEnd = Math.min(end, when + a + v.d);
+        const lvl = held ? sus : Math.max(1e-4, sus + (peak - sus) * (1 - (dEnd - when - a) / v.d));
+        g.gain.exponentialRampToValueAtTime(lvl, dEnd);
+        if (end > dEnd) g.gain.setValueAtTime(lvl, end);
+      }
+      g.gain.exponentialRampToValueAtTime(1e-4, end + v.r);
+      g.connect(fx);
+      const f = 440 * Math.pow(2, (n.key - 69) / 12);
+      for (const dt of v.detune) {
+        const o = ctx.createOscillator(); o.type = v.wave;
+        o.frequency.value = f * (1 + dt);
+        o.connect(g); o.start(when); this._track(o, stopAt);
+      }
     }
 
     _click(when, accent, countIn, sub) {
@@ -436,6 +511,36 @@
         this._seekHold = nowMs + 400; this._seekCheck = true;
       }
     }
+  }
+
+  // ---------- backing synth voices ----------
+  const MAX_NOTE = 12;     // seconds: longer held notes are cut here
+  const MAX_VOICES = 40;   // backing notes sounding at once
+  // a: attack, d: decay, s: sustain level (share of peak), r: release, cut: low-pass Hz; detune: one oscillator per entry.
+  const V = (name, wave, a, d, s, r, cut, gain, detune = [0]) => ({ name, wave, a, d, s, r, cut, gain, detune });
+  const FAMILIES = [
+    V('piano', 'triangle', 0.004, 0.8, 0.2, 0.25, 3500, 1),          // 0-7 pianos
+    V('chrom', 'sine', 0.002, 0.6, 0.0, 0.3, 6000, 0.9),             // 8-15 bells, mallets
+    V('organ', 'square', 0.01, 0.1, 0.85, 0.08, 2000, 0.45),         // 16-23 organs
+    V('guitar', 'sawtooth', 0.003, 0.6, 0.25, 0.12, 2200, 0.55),     // 24-31 guitars (29-30 below)
+    V('bass', 'triangle', 0.004, 0.5, 0.55, 0.08, 900, 1.5),         // 32-39 basses
+    V('strings', 'sawtooth', 0.1, 0.3, 0.8, 0.3, 1800, 0.35, [-0.003, 0.003]),  // 40-47 strings
+    V('strings', 'sawtooth', 0.1, 0.3, 0.8, 0.3, 1800, 0.35, [-0.003, 0.003]),  // 48-55 ensembles, choirs
+    V('brass', 'sawtooth', 0.03, 0.2, 0.7, 0.1, 2500, 0.4),          // 56-63 brass
+    V('reed', 'square', 0.03, 0.2, 0.7, 0.1, 2000, 0.35),            // 64-71 reeds
+    V('pipe', 'sine', 0.04, 0.2, 0.8, 0.15, 5000, 0.8),              // 72-79 flutes
+    V('lead', 'square', 0.005, 0.2, 0.7, 0.1, 3000, 0.35),           // 80-87 synth leads
+    V('pad', 'sawtooth', 0.25, 0.5, 0.7, 0.5, 1400, 0.3, [-0.004, 0.004]),      // 88-95 synth pads
+    V('pad', 'sawtooth', 0.25, 0.5, 0.7, 0.5, 1400, 0.3, [-0.004, 0.004]),      // 96-103 synth effects
+    V('guitar', 'sawtooth', 0.003, 0.6, 0.25, 0.12, 2200, 0.55),     // 104-111 sitar, banjo...
+    V('chrom', 'sine', 0.002, 0.6, 0.0, 0.3, 6000, 0.9),             // 112-119 percussive
+    null,                                                             // 120-127 sound effects: skipped
+  ];
+  const DIST = V('dist', 'sawtooth', 0.004, 0.3, 0.75, 0.1, 2800, 0.4, [-0.006, 0.006]);   // overdrive / distortion guitar
+  function voiceFor(prog) {
+    prog = prog | 0;
+    if (prog === 29 || prog === 30) return DIST;
+    return FAMILIES[(prog >> 3) & 15];
   }
 
   // Index of the first item with .t >= from

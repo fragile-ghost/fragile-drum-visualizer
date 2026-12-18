@@ -32,6 +32,7 @@ A Songsterr download in either Guitar Pro or MIDI format should open.
 - Bar looping: drag across the timeline, type bar numbers, or tap a section chip.
 - Metronome (beats, 8ths or 16ths) and a 1 or 2 bar count-in, optionally before every loop.
 - Synthesized drum sounds for the chart, so you can hear the part.
+- **Backing track**: when a MIDI or Guitar Pro file has other instruments (bass, guitars, keys...), Pocket plays them with simple built-in synth sounds so you can play along with the rest of the song. Turn it on or off and set its volume under Sound, Backing track. It follows speed, loops and seeking, and steps aside while a song recording is attached so you hear the real band instead. If the other instruments start before the drums, untick **Skip empty bars at the start** to hear that intro.
 - Song sync, with three song sources (Sound, Song source). Each chart remembers its source and its own sync offset for each source. Press `,` or `.` while playing to nudge the offset by 10 ms (Shift for 50).
 - Note speed, beat and bar lines, and a left-handed (mirrored) kit.
 
