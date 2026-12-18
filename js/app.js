@@ -403,6 +403,34 @@
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   // Phone file pickers grey out .mid and Guitar Pro files they don't recognise, so let any file be picked there.
   if (window.matchMedia && matchMedia('(pointer: coarse)').matches) $('chartFile').removeAttribute('accept');
+
+  // Full screen button. Shown on touch screens unless Pocket is already running as an installed app.
+  // iPhone Safari has no full screen for pages, so there the button explains Add to Home Screen instead.
+  (function () {
+    const btn = $('fsBtn'), de = document.documentElement;
+    const standalone = (window.matchMedia && matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches) || navigator.standalone === true;
+    const canFS = !!(de.requestFullscreen || de.webkitRequestFullscreen) && (document.fullscreenEnabled || document.webkitFullscreenEnabled);
+    const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+    if (standalone || (!touch && !canFS)) return;
+    btn.hidden = false;
+    const isFS = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+    const sync = () => {
+      const on = isFS();
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+      btn.title = btn.getAttribute('aria-label');
+    };
+    btn.addEventListener('click', async () => {
+      if (!canFS) { toast('On iPhone, tap Share, then Add to Home Screen. Pocket then opens full screen.'); return; }
+      try {
+        if (isFS()) await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
+        else await (de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen());
+      } catch (e) { toast("Your browser didn't allow full screen here.", true); }
+    });
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    sync();
+  })();
   function stepBar(d) {
     const c = st.chart; if (!c) return;
     const now = engine.now();

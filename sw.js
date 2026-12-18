@@ -1,6 +1,6 @@
 // Offline support: the app files are cached so Pocket opens without a connection.
 // Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION = 'pocket-v1';
+const VERSION = 'pocket-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/kit.js', 'js/midi.js', 'js/chart.js', 'js/audio.js', 'js/highway.js', 'js/timeline.js',

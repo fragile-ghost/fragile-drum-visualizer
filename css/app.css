@@ -196,7 +196,13 @@ input.bad { border-color: var(--accent); }
 }
 /* ---------- Phones ---------- */
 .wide-only { margin-left: -2px; }
+.wide-only.wo-full { margin-left: 0; }
+.narrow-only { display: none; }
 #hw.arranging { touch-action: none; }
+.fs-btn { width: 40px; padding: 0; }
+.fs-btn[hidden] { display: none; }
+.fs-btn .fs-out, .fs-btn.on .fs-in { display: none; }
+.fs-btn.on .fs-out { display: inline; }
 button, .btn, .chip, label, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 body { overscroll-behavior: none; }
 /* Keep clear of the notch and the home bar when installed full screen */
@@ -212,6 +218,7 @@ body { overscroll-behavior: none; }
   .actions { flex: 1; flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }
   .actions .btn { min-height: 36px; padding: 0 9px; font-size: 14px; }
   .wide-only { display: none; }
+  .narrow-only { display: inline; }
   .song-title { font-size: 16px; }
   .song-meta { display: none; }
   .transport { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
@@ -228,6 +235,7 @@ body { overscroll-behavior: none; }
   .song-meta { display: none; }
   .actions .btn { min-height: 34px; padding: 0 10px; }
   .wide-only { display: none; }
+  .narrow-only { display: inline; }
   .transport { flex-direction: row; align-items: center; padding-top: 4px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
   .controls { flex-wrap: nowrap; flex: none; }
   .readout { display: none; }

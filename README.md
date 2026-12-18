@@ -17,7 +17,7 @@ Pocket runs on GitHub Pages, so you can open it in your phone's browser. To inst
 - **iPhone (Safari):** tap Share, then **Add to Home Screen**.
 - **Android (Chrome):** tap the ⋮ menu, then **Add to Home screen** or **Install app**.
 
-On a phone the header shrinks to one row and the settings panel starts closed, so the track gets the screen. Tap **Settings** to open it. Sideways, the timeline sits beside the play buttons. The screen stays on while a chart plays, and once opened the app works offline (YouTube still needs a connection). On iPhone, sound plays even with the silent switch on (iOS 16.4 or newer). Keep chart and song files in your Files app (or Downloads on Android) to open them.
+On a phone the header shrinks to one row and the settings panel starts closed, so the track gets the screen. Tap **Settings** to open it. The full screen button (the four corners, top right) hides the browser bars on Android. iPhone Safari doesn't allow full screen for web pages, so on iPhone add Pocket to your Home Screen instead, which opens it full screen. Sideways, the timeline sits beside the play buttons. The screen stays on while a chart plays, and once opened the app works offline (YouTube still needs a connection). On iPhone, sound plays even with the silent switch on (iOS 16.4 or newer). Keep chart and song files in your Files app (or Downloads on Android) to open them.
 
 ## Charts it opens
 
