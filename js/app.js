@@ -113,8 +113,13 @@
     if (had && (Math.abs(d) > 1e-6 || db)) {
       let moved = false;
       if (rec.points) for (const m of Object.keys(rec.points)) { if (rec.points[m].length) moved = true; rec.points[m] = rec.points[m].map(p => ({ c: p.c - d, s: p.s })); }
-      if (rec.loopA != null) { rec.loopA = Math.max(0, rec.loopA - db); rec.loopB = Math.max(rec.loopA, (rec.loopB || 0) - db); moved = moved || !!rec.loop; }
-      if (rec.pos) rec.pos = Math.max(0, rec.pos - d);
+      // Not clamped to bar 1: a loop over the cut bars keeps its place, so turning the skip off again
+      // brings it back. setChart clamps it for display.
+      if (rec.loopA != null) { rec.loopA = (+rec.loopA || 0) - db; rec.loopB = (+rec.loopB || 0) - db; moved = moved || !!rec.loop; }
+      // A position inside the cut bars shows as bar 1; remember where it was for when they come back.
+      const cut = rec.posCut; delete rec.posCut;
+      if (rec.pos) { const p = rec.pos - d; if (p < 0 && rec.pos > 0) rec.posCut = p; rec.pos = Math.max(0, p); }
+      else if (cut != null && d < 0) rec.pos = Math.max(0, cut - d);
       if (moved) setTimeout(warnOnce, 1500, 'trim:' + chart.title, db > 0
         ? `Skipped ${db} empty bar${db > 1 ? 's' : ''} at the start. Your loop, position and sync points moved with them.`
         : `Kept the empty bars at the start. Your loop, position and sync points moved with them.`);
@@ -997,6 +1002,7 @@
     $('nudgeLate').addEventListener('click', () => { nudge(10); renderSync(); });
     $('trimLead').addEventListener('change', (e) => {
       if (!st.chart) return;
+      savePos();   // so the playhead stays on the same music
       srcCur().keepLeadIn = !e.target.checked; saveSrc();
       // Rebuild the chart from its file, since the cut bars are gone from the current one.
       if (st.file) parseChart($('sourceWrap').hidden ? null : +$('source').value, true);
